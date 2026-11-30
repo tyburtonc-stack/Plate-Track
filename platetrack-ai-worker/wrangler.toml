@@ -10,4 +10,7 @@ compatibility_flags = ["nodejs_compat"]
 # Public values (the same ones the app ships with) used to check the caller's Supabase sign-in.
 SUPABASE_URL = "https://sedrloixvoqbhbywrrvr.supabase.co"
 ALLOWED_ORIGINS = "https://tyburtonc-stack.github.io"
+# Daily AI request caps (need supabase/ai-usage.sql): per account, and across all accounts.
+AI_DAILY_LIMIT = "150"
+AI_GLOBAL_DAILY_LIMIT = "1500"
 SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNlZHJsb2l4dm9xYmhieXdycnZyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc2NDU5OTIsImV4cCI6MjA5MzIyMTk5Mn0._JgbXq9nwZfUM32qM_nwSMfTJ0P3tAjQHPBneyTHO8g"

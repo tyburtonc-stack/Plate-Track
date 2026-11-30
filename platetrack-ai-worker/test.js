@@ -5,6 +5,8 @@ import http from 'node:http';
 import worker from './index.js';
 
 let server, base, lastAnthropicBody, lastAnthropicHeaders;
+// What the stand-in pt_ai_use() returns: null = function not created yet (404), 'down' = 500.
+let usage = null;
 before(async () => {
   server = http.createServer((req, res) => {
     let raw = '';
@@ -14,6 +16,14 @@ before(async () => {
         const ok = req.headers.authorization === 'Bearer good-token';
         res.writeHead(ok ? 200 : 401, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify(ok ? { id: 'user-1' } : { msg: 'bad jwt' }));
+      }
+      if (req.url === '/rest/v1/rpc/pt_ai_use') {
+        const ok = req.headers.authorization === 'Bearer good-token';
+        if (!ok) { res.writeHead(401); return res.end(); }
+        if (usage === null) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{"code":"PGRST202"}'); }
+        if (usage === 'down') { res.writeHead(500); return res.end(); }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(usage));
       }
       if (req.url === '/fail/v1/messages?beta=true') {
         res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -103,4 +113,29 @@ test('a refusal comes back as a readable error', async () => {
   }), { ...env(), ANTHROPIC_BASE_URL: base + '/refuse' });
   assert.equal(res.status, 422);
   assert.match((await res.json()).error.message, /declined/);
+});
+
+test('daily AI limits: per account and for the whole app', async () => {
+  try {
+    usage = { mine: 150, total: 10 };
+    assert.equal((await call({ token: 'good-token' })).status, 200);
+    usage = { mine: 151, total: 10 };
+    let res = await call({ token: 'good-token' });
+    assert.equal(res.status, 429);
+    assert.match((await res.json()).error.message, /today's AI limit/);
+    usage = { mine: 1, total: 1501 };
+    assert.equal((await call({ token: 'good-token' })).status, 429);
+    usage = 'down';
+    assert.equal((await call({ token: 'good-token' })).status, 503); // fails closed if the count can't be checked
+  } finally { usage = null; }
+});
+
+test('a request without Content-Length is still size-checked', async () => {
+  const big = JSON.stringify({ messages: [{ role: 'user', content: 'x'.repeat(8 * 1024 * 1024 + 1) }] });
+  const stream = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(big)); c.close(); } });
+  const res = await worker.fetch(new Request('https://platetrack-ai.example/', {
+    method: 'POST', duplex: 'half', body: stream,
+    headers: { 'Content-Type': 'application/json', Origin: 'https://tyburtonc-stack.github.io', Authorization: 'Bearer good-token' },
+  }), env());
+  assert.equal(res.status, 413);
 });
