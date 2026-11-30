@@ -8,7 +8,6 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="PlateTrack">
-<script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
 <meta name="theme-color" content="#1A1A2E">
 <link rel="apple-touch-icon" href="assets/touch-icon.png">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231A1A2E'/><text y='24' x='3' font-size='22'>&#x1F697;</text></svg>">
@@ -2502,7 +2501,7 @@ function setUserName(name){USER_NAME=name;try{localStorage.setItem('pt_name',nam
 function greeting(){
   var h=new Date().getHours();
   var name=getUserName();
-  var nameStr=name?' '+name+'':' ';
+  var nameStr=name?' '+htmlEsc(name)+'':' ';
   var emoji=h<12?'\uD83D\uDC4B':h<17?'\u2600\uFE0F':'\uD83C\uDF1B';
   var prefix=h<12?'Good morning':'Good afternoon';
   if(h>=17)prefix='Good evening';
@@ -2646,7 +2645,7 @@ function viewReceipt(src){
   var viewer=document.getElementById('receiptViewer');
   var img=document.getElementById('receiptViewerImg');
   if(viewer&&img){img.src=src;viewer.style.display='flex';}
-  else{var w=window.open();if(w)w.document.write('<img src="'+src+'" style="max-width:100%;max-height:100vh">');}
+  else{var w=window.open();if(w)w.document.write('<img src="'+htmlEsc(src)+'" style="max-width:100%;max-height:100vh">');}
 }
 
 function viewExpReceipt(id){for(var i=0;i<DB.expenses.length;i++){if(String(DB.expenses[i].id)===String(id)){viewReceipt(DB.expenses[i].receiptImage);return;}}}
@@ -4273,7 +4272,7 @@ function cobadge(co){
 function typebadge(t){
   var map={Delivery:'type-delivery Delivery','Waiting Time':'type-waiting \u23F1 Waiting','Charging Time':'type-charging \u26A1 Charging','Bonus':'type-bonus \uD83D\uDCB0 Bonus'};
   if(map[t]){var parts=map[t].split(' ');return '<span class="type-badge '+parts[0]+'">'+parts.slice(1).join(' ')+'</span>';}
-  return '<span class="type-badge type-delivery">'+(t||'Delivery')+'</span>';
+  return '<span class="type-badge type-delivery">'+htmlEsc(t||'Delivery')+'</span>';
 }
 function matchesSearch(x,q){
   if(!q)return true;q=q.toLowerCase();
@@ -5264,7 +5263,7 @@ function openJobDetail(jobRef,fallbackId){
   INCOME_TYPES.forEach(function(t){
     if(incByType[t]){
       incomeRowsHTML+='<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">'
-        +'<span style="font-size:14px;color:var(--text2)">'+(INCOME_ICONS[t]||'&#x1F4B0;')+' '+t+'</span>'
+        +'<span style="font-size:14px;color:var(--text2)">'+(INCOME_ICONS[t]||'&#x1F4B0;')+' '+htmlEsc(t)+'</span>'
         +'<span style="font-size:15px;font-weight:700;color:var(--text)">'+money(incByType[t])+'</span>'
         +'</div>';
     }
@@ -5272,7 +5271,7 @@ function openJobDetail(jobRef,fallbackId){
   Object.keys(incByType).forEach(function(t){
     if(INCOME_TYPES.indexOf(t)<0){
       incomeRowsHTML+='<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">'
-        +'<span style="font-size:14px;color:var(--text2)">&#x1F4B0; '+t+'</span>'
+        +'<span style="font-size:14px;color:var(--text2)">&#x1F4B0; '+htmlEsc(t)+'</span>'
         +'<span style="font-size:15px;font-weight:700;color:var(--text)">'+money(incByType[t])+'</span>'
         +'</div>';
     }
@@ -5451,7 +5450,7 @@ function buildExpenseListHTML(items){
       thumbHTML='<div class="receipt-thumb" onclick="event.stopPropagation();viewExpReceipt(\''+x.id+'\')" style="background:var(--bg3);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:1px;cursor:pointer"><span style="font-size:18px">&#x1F9FE;</span><span style="font-size:8px;color:var(--text4);font-weight:700">VIEW</span></div>';
     } else if(x.receiptImage){
       var rid=x.receiptImage.indexOf('idb:')===0?x.receiptImage.slice(4):'';
-      thumbHTML='<img class="receipt-thumb" '+(rid?'data-rid="'+htmlEsc(rid)+'" style="background:var(--bg3)"':'src="'+x.receiptImage+'"')+' loading="lazy" decoding="async" onclick="event.stopPropagation();viewExpReceipt(\''+x.id+'\')" alt="Receipt">';
+      thumbHTML='<img class="receipt-thumb" '+(rid?'data-rid="'+htmlEsc(rid)+'" style="background:var(--bg3)"':'src="'+htmlEsc(x.receiptImage)+'"')+' loading="lazy" decoding="async" onclick="event.stopPropagation();viewExpReceipt(\''+x.id+'\')" alt="Receipt">';
     }
     html+='<div class="swipe-wrap" data-id="'+x.id+'">';
       html+='<div class="swipe-delete-btn" onclick="swipeDelete(\'expense\',\''+x.id+'\')">';
@@ -5552,7 +5551,7 @@ function rSummary(){
   var alloc=allocate(t.inc,taxRate);
 
   // SA breakdown rows
-  var coRows=COMPANIES.map(function(c){var p=getCOPalette(c);return {label:c.name+' Income',val:money(byC[c.name]||0),color:p.dot};});
+  var coRows=COMPANIES.map(function(c){var p=getCOPalette(c);return {label:htmlEsc(c.name)+' Income',val:money(byC[c.name]||0),color:p.dot};});
   var rows=[
     {label:'Total Gross Income',val:money(t.inc),cls:'green',bold:true},
     {label:'Total Expenses (all)',val:money(t.exp),cls:'orange'},
@@ -5789,11 +5788,20 @@ function bankSectionHTML(){
   return html;
 }
 
+// Plaid's script is only fetched when someone actually connects a bank, not on every page load.
+function loadPlaid(){
+  if(window.Plaid)return Promise.resolve();
+  return new Promise(function(res,rej){
+    var sc=document.createElement('script');sc.src='https://cdn.plaid.com/link/v2/stable/link-initialize.js';
+    sc.onload=function(){res();};sc.onerror=function(){rej('Couldn\u2019t load the bank connection service');};
+    document.head.appendChild(sc);
+  });
+}
 function startPlaidLink(){
   if(!isPro()){showPaywall(true);return;}
   if(!SUPA_USER||!SUPA_SESSION){showAuthModal();return;}
   showToast('Connecting to bank...');
-  bankFetch('/create-link-token').then(function(data){
+  loadPlaid().then(function(){return bankFetch('/create-link-token');}).then(function(data){
     if(data.error){showToast('Error: '+data.error);return;}
     var handler=Plaid.create({
       token:data.link_token,
@@ -5931,10 +5939,10 @@ function openSheet(type,id){
     var fit=rec?(rec.incomeType||INCOME_TYPES[0]||'Delivery'):INCOME_TYPES[0]||'Delivery',freg=rec?(rec.registration||''):'';
     var fsp=rec?(rec.startPostcode||''):'',fep=rec?(rec.endPostcode||''):'';
     // Company chips
-    var coChips=COMPANIES.map(function(c){var p=getCOPalette(c),sel=fco===c.name;return '<button type="button" class="co-chip'+(sel?' selected':'')+'" style="'+(sel?'background:'+p.bg+';color:'+p.fg+';border-color:'+p.dot:'')+';" onclick="this.parentNode.querySelectorAll(\'.co-chip\').forEach(function(b){b.className=\'co-chip\';b.style.cssText=\'\';});this.className=\'co-chip selected\';this.style.background=\''+p.bg+'\';this.style.color=\''+p.fg+'\';this.style.borderColor=\''+p.dot+'\';document.getElementById(\'f_co\').value=\''+c.name+'\'">'+c.name+'</button>';}).join('');
+    var coChips=COMPANIES.map(function(c){var p=getCOPalette(c),sel=fco===c.name;return '<button type="button" class="co-chip'+(sel?' selected':'')+'" style="'+(sel?'background:'+p.bg+';color:'+p.fg+';border-color:'+p.dot:'')+';" onclick="this.parentNode.querySelectorAll(\'.co-chip\').forEach(function(b){b.className=\'co-chip\';b.style.cssText=\'\';});this.className=\'co-chip selected\';this.style.background=\''+p.bg+'\';this.style.color=\''+p.fg+'\';this.style.borderColor=\''+p.dot+'\';document.getElementById(\'f_co\').value=this.dataset.v" data-v="'+htmlEsc(c.name)+'">'+htmlEsc(c.name)+'</button>';}).join('');
     // Type chips
     var typeOpts=INCOME_TYPES;
-    var typeChips=typeOpts.map(function(tp){var sel=fit===tp;return '<button type="button" class="cat-chip'+(sel?' selected':'')+'" onclick="this.parentNode.querySelectorAll(\'.cat-chip\').forEach(function(b){b.className=\'cat-chip\';});this.className=\'cat-chip selected\';document.getElementById(\'f_type\').value=\''+tp+'\'">'+tp+'</button>';}).join('');
+    var typeChips=typeOpts.map(function(tp){var sel=fit===tp;return '<button type="button" class="cat-chip'+(sel?' selected':'')+'" onclick="this.parentNode.querySelectorAll(\'.cat-chip\').forEach(function(b){b.className=\'cat-chip\';});this.className=\'cat-chip selected\';document.getElementById(\'f_type\').value=this.dataset.v" data-v="'+htmlEsc(tp)+'">'+htmlEsc(tp)+'</button>';}).join('');
     html='<input type="hidden" id="f_co" value="'+htmlEsc(fco)+'">'
       +'<input type="hidden" id="f_type" value="'+htmlEsc(fit)+'">'
       +'<div class="field"><label class="field-label">Company</label><div class="co-chips">'+coChips+'</div></div>'
@@ -5965,7 +5973,7 @@ function openSheet(type,id){
     }).join('');
     // Company chips (like income form)
     var expCoChips='<div class="co-chips"><button type="button" class="co-chip'+(fco2===''?' selected':'')+'" style="'+(fco2===''?'background:var(--bg3);border-color:var(--border2)':'')+'" onclick="document.getElementById(\'f_exco\').value=\'\';this.parentNode.querySelectorAll(\'.co-chip\').forEach(function(b){b.className=\'co-chip\';b.style.cssText=\'\';});this.className=\'co-chip selected\';this.style.background=\'var(--bg3)\';this.style.borderColor=\'var(--border2)\';">None</button>';
-    COMPANIES.forEach(function(c){var p=getCOPalette(c),sel=fco2===c.name;expCoChips+='<button type="button" class="co-chip'+(sel?' selected':'')+'" style="'+(sel?'background:'+p.bg+';color:'+p.fg+';border-color:'+p.dot:'')+'" onclick="this.parentNode.querySelectorAll(\'.co-chip\').forEach(function(b){b.className=\'co-chip\';b.style.cssText=\'\';});this.className=\'co-chip selected\';this.style.background=\''+p.bg+'\';this.style.color=\''+p.fg+'\';this.style.borderColor=\''+p.dot+'\';document.getElementById(\'f_exco\').value=\''+c.name+'\';applyCoExpenseDefaults(\''+c.name+'\')">'+c.name+'</button>';});
+    COMPANIES.forEach(function(c){var p=getCOPalette(c),sel=fco2===c.name;expCoChips+='<button type="button" class="co-chip'+(sel?' selected':'')+'" style="'+(sel?'background:'+p.bg+';color:'+p.fg+';border-color:'+p.dot:'')+'" onclick="this.parentNode.querySelectorAll(\'.co-chip\').forEach(function(b){b.className=\'co-chip\';b.style.cssText=\'\';});this.className=\'co-chip selected\';this.style.background=\''+p.bg+'\';this.style.color=\''+p.fg+'\';this.style.borderColor=\''+p.dot+'\';document.getElementById(\'f_exco\').value=this.dataset.v;applyCoExpenseDefaults(this.dataset.v)" data-v="'+htmlEsc(c.name)+'">'+htmlEsc(c.name)+'</button>';});
     expCoChips+='</div>';
     // Job ref autocomplete
     var sortedRefs=sortedJobRefs(fd2,fco2);

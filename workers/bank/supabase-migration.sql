@@ -35,10 +35,10 @@ CREATE TABLE IF NOT EXISTS pending_transactions (
 ALTER TABLE bank_connections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE pending_transactions ENABLE ROW LEVEL SECURITY;
 
--- Bank connections: users can read their own, service role handles writes
-CREATE POLICY "Users read own bank connections"
-  ON bank_connections FOR SELECT
-  USING (auth.uid() = user_id);
+-- Bank connections hold Plaid access tokens, so only the worker (service role) may read them.
+-- The app lists connections through the worker's /connections endpoint instead.
+DROP POLICY IF EXISTS "Users read own bank connections" ON bank_connections;
+REVOKE ALL ON bank_connections FROM anon, authenticated;
 
 CREATE POLICY "Service role manages bank connections"
   ON bank_connections FOR ALL
