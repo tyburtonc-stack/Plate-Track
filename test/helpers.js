@@ -6,7 +6,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 
 const DOCS = path.join(__dirname, '..', 'docs');
-const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
 let server, browser, base;
 
 before(async () => {
@@ -57,4 +57,18 @@ function localInstant(local, timeZone) {
   return new Date(guess.getTime() - (shown - guess.getTime()));
 }
 
-module.exports = { openApp, DOCS };
+// Any page under /Plate-Track/ (e.g. 'site/download.html'), with no app data.
+// opts.viewport, opts.userAgent: the device to look like.
+async function openPage(urlPath, opts = {}) {
+  const ctx = await browser.newContext({ viewport: opts.viewport || { width: 1280, height: 900 }, userAgent: opts.userAgent, serviceWorkers: 'block' });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const missing = [];
+  page.on('response', r => { if (r.status() >= 400) missing.push(r.url()); });
+  await page.goto(base + urlPath);
+  await page.waitForLoadState('networkidle');
+  return { page, errors, missing, base, close: () => ctx.close() };
+}
+
+module.exports = { openApp, openPage, DOCS };

@@ -46,7 +46,8 @@ profit) over £50,000, from April 2027 over £30,000 and from April 2028 over £
   account can't run up the Anthropic bill.
 - **Bank feeds**: the Plaid worker runs in `sandbox` (test banks only). Real UK bank feeds need
   production approval from Plaid or another open-banking provider.
-- Landing page on the new domain; optional App Store version later (native wrapper; Apple takes a
+- Website (`site/`, with download and tutorials) is live at `/Plate-Track/site/`: move it to the new
+  domain and update the QR code. Optional App Store version later (native wrapper; Apple takes a
   cut of subscriptions).
 
 ## Smaller ideas

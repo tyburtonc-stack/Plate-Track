@@ -37,6 +37,9 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  // The website at /Plate-Track/site/ is not part of the app: leave it to the network, so its pages
+  // are never stored as (and never replace) the app page used offline.
+  if (new URL(req.url).pathname.indexOf('/Plate-Track/site/') === 0) return;
   if (req.mode === 'navigate') {
     // Network first for the app page so updates show up on the next open; cache when offline.
     const key = pageKey(req.url);
