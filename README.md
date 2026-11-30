@@ -323,6 +323,14 @@ Always commit the rebuilt `docs/` alongside changes to `index.html`.
 - **Making Tax Digital** (`v2/mtd.js`, Insights card, and on Overview once MTD starts within a year): when MTD applies from logged income (2024/25 over £50k → 6 Apr 2026, 2025/26 over £30k → 6 Apr 2027, 2026/27 over £20k → 6 Apr 2028); each quarter's figures and the cumulative year-to-date totals an update sends (standard or calendar quarters); expenses in HMRC categories (car, van and travel / other; reimbursed left out); deadlines with a countdown and a Sent tick per quarter; CSV for an accountant. Nothing is sent to HMRC. `test/mtd.test.js` covers it.
 - `test/v2.test.js` covers the v2 flow.
 
+### Website
+`site/` is the PlateTrack website, served at `/Plate-Track/site/`: a home page, a **Download** page and **Tutorials**. It's plain HTML/CSS/JS with no build of its own; `npm run build` copies it into `docs/site/`.
+
+- **Download** opens the v2 app (`/Plate-Track/v2/`) and shows how to add it to the home screen on iPhone, Android or a computer, opening the steps for the visitor's device. There's no app store version; the QR code (`site/img/qr-app.svg`) opens `https://tyburtonc-stack.github.io/Plate-Track/v2/`.
+- **Tutorials** has eight step-by-step guides for v2, each step with a real screenshot. The screenshots in `site/img/*.jpg` come from the built app with made-up data: after changing a screen, run `npm run build` and then `npm run site:screenshots`, and check the tutorial text still matches.
+- The service worker leaves `/Plate-Track/site/` to the network, so a website page is never cached in place of the app page used offline.
+- `test/site.test.js` checks every link, image and tutorial anchor, the device detection, the Download button and the phone layout.
+
 ### Supabase security
 `supabase/rls.sql` turns on Row Level Security so each signed-in user can only read and change their own `users`, `income` and `expenses` rows and their own files in the `Receipts` bucket. Run it once in the Supabase SQL editor; it is safe to re-run.
 

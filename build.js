@@ -75,6 +75,15 @@ async function build() {
   });
   fs.writeFileSync(path.join(v2Out, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
 
+  // The website (home, download and tutorials pages) is plain static files, served at /Plate-Track/site/.
+  const siteOut = path.join(docsDir, 'site');
+  fs.rmSync(siteOut, { recursive: true, force: true });
+  fs.cpSync(path.join(__dirname, 'site'), siteOut, {
+    recursive: true,
+    filter: src => path.basename(src) !== 'screenshots.js',
+  });
+  console.log('docs/site: website copied from site/');
+
   // Stamp the service worker cache with a hash of both built apps so each deploy busts the cache.
   const hash = crypto.createHash('sha256');
   for (const dir of [docsDir, v2Out]) {

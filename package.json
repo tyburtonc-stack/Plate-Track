@@ -6,7 +6,8 @@
   "main": "sw.js",
   "scripts": {
     "test": "npm run build && node --test test/*.test.js",
-    "build": "node build.js"
+    "build": "node build.js",
+    "site:screenshots": "node site/screenshots.js"
   },
   "repository": {
     "type": "git",
