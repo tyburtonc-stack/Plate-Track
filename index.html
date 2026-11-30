@@ -808,10 +808,8 @@ transition:right .25s cubic-bezier(.4,0,.2,1);
 .ai-send:active{transform:scale(.92)}
 .ai-send:disabled{opacity:.4;cursor:default;transform:none}
 @keyframes carDrive{0%{transform:translateX(-90px) scaleX(-1)}100%{transform:translateX(calc(100vw + 90px)) scaleX(-1)}}
-@keyframes greetWipe{0%{clip-path:inset(0 100% 0 0)}100%{clip-path:inset(0 0% 0 0)}}
 .car-anim-el{position:fixed;left:0;top:calc(env(safe-area-inset-top,20px) + 78px);font-size:38px;line-height:1;z-index:250;pointer-events:none;animation:carDrive 2s cubic-bezier(.42,0,.58,1) forwards}
-.greet-wipe{clip-path:inset(0 100% 0 0);animation:greetWipe 2s cubic-bezier(.42,0,.58,1) forwards}
-.greet-wipe-2{clip-path:inset(0 100% 0 0);animation:greetWipe 2s cubic-bezier(.42,0,.58,1) .09s forwards}
+.greet-wipe{clip-path:inset(0 100% 0 0)}
 .bank-card{background:var(--card);border:1.5px solid var(--border);border-radius:var(--r-lg);padding:16px;margin:0 16px 12px}
 .bank-card-hdr{display:flex;align-items:center;gap:10px;margin-bottom:8px}
 .bank-card-icon{font-size:28px;line-height:1}
@@ -4765,10 +4763,10 @@ function rDash(){
   // If a car animation is already mid-flight, keep the wipe classes so the
   // text reveal isn't cut short by a Supabase-triggered re-render.
   var carMidFlight=!!document.querySelector('.car-anim-el');
-  var wipeActive=doCarAnim;
+  var wipeActive=doCarAnim||carMidFlight;
   var greetingSection='<div class="dash-greeting-section">'
     +'<div class="dash-greeting-line1'+(wipeActive?' greet-wipe':'')+'">'+greetWord+greetName+' '+greetEmoji+'</div>'
-    +'<div class="dash-greeting-line2'+(wipeActive?' greet-wipe-2':'')+'">'+dateStr+'</div>'
+    +'<div class="dash-greeting-line2'+(wipeActive?' greet-wipe':'')+'">'+dateStr+'</div>'
     +'</div>';
 
   // Filter row (inline with content)
@@ -4812,7 +4810,31 @@ function rDash(){
     car.textContent='🚗';
     document.body.appendChild(car);
     car.addEventListener('animationend',function(){car.parentNode&&car.parentNode.removeChild(car);});
+    revealGreetingBehindCar(car);
   }
+}
+
+// Uncover the greeting as the car drives over it: each frame, the text is
+// revealed up to the middle of the car, so the words appear from under it.
+function revealGreetingBehindCar(car){
+  var done=false;
+  function lines(){return document.querySelectorAll('.dash-greeting-section .greet-wipe');}
+  function finish(){
+    if(done)return;done=true;
+    lines().forEach(function(el){el.style.clipPath='';el.classList.remove('greet-wipe');});
+  }
+  function step(){
+    if(done)return;
+    if(!car.isConnected){finish();return;}
+    var c=car.getBoundingClientRect(),edge=c.left+c.width/2;
+    lines().forEach(function(el){
+      var b=el.getBoundingClientRect();
+      el.style.clipPath='inset(0 '+Math.max(0,Math.min(b.width,b.right-edge))+'px 0 0)';
+    });
+    requestAnimationFrame(step);
+  }
+  step();
+  setTimeout(finish,2600);
 }
 
 // --- INCOME ---
