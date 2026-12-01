@@ -35,9 +35,10 @@ The launch is the job-first app only. Everything taken out for launch is listed 
    when the app comes back on screen; upload only changed rows; merge job details per job.
 2. **Payslip photos aren't saved (tested).** A normal 4.8 MB phone photo scans and shows, but the
    payslip is not stored (browser storage is about 5 MB and the photo is kept full size,
-   `index.html` ~3687). Reopen the app and it's gone, with no message. Smaller photos do save,
-   but then fill the storage your job records need. Shrink the photo (or don't keep it) like
-   job screenshots, and warn when storage is full.
+   `index.html` ~3687). Reopen the app and it's gone, with no message. Even when they do save,
+   payslips live only on that phone (`pt_payslips`): not in the account, not on other phones, not
+   in Download Backup. Keep only what was read from the photo (dates, lines, net pay), sync it
+   with the job details, and upload the photo to cloud storage like receipts if it's wanted.
 3. **Restore and "Remove import" don't stick when signed in (code).** Deleting locally without
    recording the cloud deletes means the next sync brings the entries back (`impRemove`,
    restore from backup).
@@ -47,10 +48,12 @@ The launch is the job-first app only. Everything taken out for launch is listed 
    model for receipt and job scanning.
 
 ### Wrong figures
-5. **Expenses default to "Reimbursed: YES" (tested).** The built-in companies have no expense
-   settings, so fuel, tolls, parking and so on are saved as reimbursed unless you flip the switch
-   each time, including scanned receipts. Reimbursed expenses don't count against profit, so
-   the tax estimate comes out too high. Ask once per company (or default to "My cost").
+5. **Reimbursed starts as "YES" until you set it up (tested).** Profile → Manage companies →
+   a company's reimbursed settings work (tested: BCA Fuel set to Not Reimbursed gives Fuel (Not
+   Reimbursed), from the job page and from the Expenses tab). But every company starts with every
+   category on "Reimbursed", and an expense with no company is always "Reimbursed". A new user who
+   never opens that screen has fuel, tolls etc. left out of their costs, so the tax estimate is
+   too high. Start new companies on "Not reimbursed" (or ask once), and show the screen in setup.
 6. **Overview lists one job twice (tested).** A job with delivery pay and waiting time shows as two
    cards under "Today's jobs", each with the job's full expense pill. The Jobs tab shows it
    correctly as one job.
@@ -119,21 +122,26 @@ The launch is the job-first app only. Everything taken out for launch is listed 
 Keep: jobs, legs, carryover, scanning, expenses with receipts, missing-receipt nudge, search,
 Overview, Insights with tax estimate, Making Tax Digital, import, CSV export, backup, sync.
 
-## 4. Design changes worth doing before launch
-- **Open on Jobs, not the money dashboard.** The driver's next action is "start/scan a job".
-  Overview becomes "Money" (or "Earnings").
-- **One way to start a job.** The + button, the "Start a job" box on Jobs, and the chooser all do
-  the same thing. Keep +.
+## 4. Design changes (decided)
+- **Open on Jobs.** The driver's next action is "start/scan a job". Overview becomes "Money".
+- **Just the + button.** + opens the chooser (Scan job, Use screenshots, Enter manually, and add
+  **Add expense** for costs not tied to a job). Remove the "Start a job" box from the Jobs tab;
+  with no jobs yet, the empty list shows one "Scan your first job" button.
+- **Settings behind the profile icon**, one screen, removed from the bottom of Insights:
+  Account (sign in/sync, delete account, download my data) · Your work (companies and their
+  reimbursed settings, income types, name) · Data (backup, restore, import, CSV export) ·
+  Appearance (dark/light) · About (privacy policy, version, Diagnostics). Insights keeps only
+  figures and reports (tax estimate, MTD, Self Assessment report).
+- **Top bar: two icons, solid background.** Left: your initial in a circle (Settings). Right:
+  Notes with a notepad icon (not a pencil). Bell and AI go (parked); search stays on the Jobs tab
+  only. Solid background so icons don't float over figures when scrolling.
+
+## 5. Design changes still worth doing
 - **Shorter job form.** Company, amount, date, ref first; times, miles, reg, postcodes and notes
-  under "More details" (scans fill them anyway). Today it's a long scroll.
+  under "More details" (scans fill them anyway).
 - **Job page has too much fixed chrome.** Header + Add pay/expense on top, and two rows of five
-  buttons at the bottom (Abort, Complete, Note, Edit, Copy), leave a small window for legs and
-  entries. Put Edit/Copy/Abort/Note in a "⋯" menu, keep one main button (Complete).
-  Net is shown twice (tile and "Net Income" box).
-- **Settings live in a sensible place.** Account, Companies, Income types, Name and Diagnostics
-  sit at the bottom of Insights under "Export & Reports" and again in the profile panel. Make
-  the profile panel the one Settings screen.
-- **Label the top icons** (profile, AI, search, notes, bell) or cut them to two.
+  buttons at the bottom (Abort, Complete, Note, Edit, Copy). Put Edit/Copy/Abort/Note in a "⋯"
+  menu, keep one main button (Complete). Net is shown twice (tile and "Net Income" box).
 - **Same words everywhere**: tab "Insights" vs page title "Summary"; "Tax pot" (tax + NI, this
   year) vs "Est. Income Tax" (tax only, all years).
 - Hide number spinners on amount boxes, style the Carryover tick box, stop tile text being cut
