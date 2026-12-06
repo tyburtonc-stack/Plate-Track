@@ -6,6 +6,26 @@ PlateTrack is a Progressive Web App (PWA) that helps gig economy trade plate dri
 
 ---
 
+## Where everything lives
+
+| Folder / file | What it is |
+|---|---|
+| `index.html` | The app's source: the whole app in one file (stays at the top so the live links keep working) |
+| `v2/` | The job-first layout and Making Tax Digital screen, added on top of `index.html` at build time |
+| `site/` | The website: home, download and tutorials |
+| `docs/` | **Built output only**, made by `npm run build`: GitHub Pages serves the app, v2 and the website from here. Don't edit by hand |
+| `workers/ai/` | Cloudflare Worker `platetrack-ai`: receipt, job and payslip scanning and the AI assistant (deployed by GitHub Actions) |
+| `workers/bank/` | Cloudflare Worker for Plaid bank feeds (sandbox only, not deployed) |
+| `supabase/` | SQL to run in the Supabase SQL editor (Row Level Security, job details column) |
+| `plans/` | Planning: `BACKLOG.md` (priorities), `LAUNCH_PLAN.md` (launch review of the job-first app), `COMPETITOR-REVIEW.md` (feature plan) |
+| `test/` | Browser tests (`npm test`) |
+| `.github/workflows/` | Tests on every pull request; AI worker deploy on `main` |
+| `assets/`, `manifest.json`, `sw.js`, `apple-touch-icon.png` | Icons, home-screen manifest and offline service worker |
+
+Live links: [app](https://tyburtonc-stack.github.io/Plate-Track/) · [v2 (job-first)](https://tyburtonc-stack.github.io/Plate-Track/v2/) · [website](https://tyburtonc-stack.github.io/Plate-Track/site/)
+
+---
+
 ## Features
 
 ### Income Tracking
@@ -335,9 +355,9 @@ Always commit the rebuilt `docs/` alongside changes to `index.html`.
 `supabase/rls.sql` turns on Row Level Security so each signed-in user can only read and change their own `users`, `income` and `expenses` rows and their own files in the `Receipts` bucket. Run it once in the Supabase SQL editor; it is safe to re-run.
 
 ### AI worker
-`platetrack-ai-worker/` is the Cloudflare Worker behind receipt/payslip scanning and the AI assistant. It only serves signed-in users calling from the app's own site, fixes the model (Claude Opus 5.5, effort `medium`, server-side refusal fallback) and output limit server-side, returns only the answer text (Opus 5.5 replies start with thinking blocks), and keeps the Anthropic key as a worker secret. The **Deploy AI worker** GitHub Action deploys it on every change to that folder on `main` (repo secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `ANTHROPIC_API_KEY`). `cd platetrack-ai-worker && npm test` runs its tests.
+`workers/ai/` is the Cloudflare Worker behind receipt/payslip scanning and the AI assistant. It only serves signed-in users calling from the app's own site, fixes the model (Claude Opus 5.5, effort `medium`, server-side refusal fallback) and output limit server-side, returns only the answer text (Opus 5.5 replies start with thinking blocks), and keeps the Anthropic key as a worker secret. The **Deploy AI worker** GitHub Action deploys it on every change to that folder on `main` (repo secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `ANTHROPIC_API_KEY`). `cd workers/ai && npm test` runs its tests.
 
-Ideas for later live in `BACKLOG.md`.
+Ideas for later live in `plans/BACKLOG.md`; the launch review is `plans/LAUNCH_PLAN.md`.
 
 ### UK Tax Calculations
 Estimates use each tax year's own HMRC rates for England, Wales & NI (`TAX_RATES` and `ukTax()` in `index.html`, 2021/22 onwards; later years use the latest rates). Tax years run 6 April–5 April and are worked out from the date text, so time zones can't shift an entry. `test/figures.test.js` checks every figure against hand-worked HMRC answers. For 2026/27:
