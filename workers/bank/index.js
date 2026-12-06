@@ -8,9 +8,12 @@ function plaidUrl(env) {
   return PLAID_URLS[env] || PLAID_URLS.sandbox;
 }
 
+// Only the app's own site may call this worker (comma-separated list in the ALLOWED_ORIGINS var).
+let ALLOWED = [];
 function corsHeaders(origin) {
   return {
-    'Access-Control-Allow-Origin': origin || '*',
+    'Access-Control-Allow-Origin': ALLOWED.includes(origin) ? origin : (ALLOWED[0] || ''),
+    Vary: 'Origin',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Content-Type': 'application/json',
@@ -84,13 +87,17 @@ function mapPlaidCategory(categories, merchantName) {
 
 export default {
   async fetch(request, env) {
-    const origin = request.headers.get('Origin') || '*';
+    ALLOWED = (env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+    const origin = request.headers.get('Origin') || '';
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(origin) });
     }
     if (request.method !== 'POST') {
       return json({ error: 'Method not allowed' }, 405, origin);
+    }
+    if (!ALLOWED.includes(origin)) {
+      return json({ error: 'Requests must come from the PlateTrack app.' }, 403, origin);
     }
 
     const url = new URL(request.url);
@@ -127,8 +134,9 @@ export default {
       }
       return json({ error: 'Not found' }, 404, origin);
     } catch (e) {
+      // Details stay in the worker log; database errors aren't shown to callers.
       console.error(e);
-      return json({ error: e.message || 'Internal error' }, 500, origin);
+      return json({ error: 'Something went wrong, please try again.' }, 500, origin);
     }
   },
 };

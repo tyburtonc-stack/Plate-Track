@@ -42,6 +42,27 @@ test('user text is escaped in the expense list and edit form', async () => {
   await close();
 });
 
+test('company and income type names are escaped everywhere, including the form chips', async () => {
+  // These names can arrive from an imported spreadsheet, so treat them as untrusted.
+  const co = `O'Neil <img src=x onerror="window.__xss=1">`;
+  const ty = `Late's <img src=x onerror="window.__xss=2">`;
+  const { page, errors, close } = await openApp(
+    { income: [{ id: '7', date: '2026-10-01', amount: '50', company: co, incomeType: ty, jobRef: 'J1' }], expenses: [] },
+    { storage: { pt_companies: JSON.stringify([{ name: co, paletteIdx: 0 }]), pt_income_types: JSON.stringify(['Delivery', ty]) } });
+  for (const t of [0, 1, 2, 3]) await page.evaluate(n => showTab(n), t);
+  await page.evaluate(() => openSheet('income', ''));
+  await page.locator('.co-chip', { hasText: "O'Neil" }).click();
+  assert.equal(await page.inputValue('#f_co'), co);
+  await page.locator('.cat-chip', { hasText: "Late's" }).click();
+  assert.equal(await page.inputValue('#f_type'), ty);
+  await page.evaluate(() => { closeSheet(); openSheet('expense', ''); });
+  await page.locator('.co-chip', { hasText: "O'Neil" }).click();
+  assert.equal(await page.inputValue('#f_exco'), co);
+  assert.equal(await page.evaluate(() => window.__xss), undefined);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
 test('Expenses tab pages 40 at a time and clears its crash breadcrumb after painting', async () => {
   const many = Array.from({ length: 95 }, (_, i) => expense(i + 1));
   const { page, errors, close } = await openApp({ income: [], expenses: many });
