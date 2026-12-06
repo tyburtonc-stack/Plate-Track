@@ -5,7 +5,7 @@
 //  - each quarter's figures and the cumulative year-to-date totals that a quarterly update sends,
 //    with expenses in HMRC's self-employment categories, and the deadlines (7 Aug, 7 Nov, 7 Feb, 7 May)
 //  - a CSV for an accountant or bridging software.
-// It doesn't send anything to HMRC (that needs HMRC-recognised software; see BACKLOG.md).
+// It doesn't send anything to HMRC (that needs HMRC-recognised software; see plans/BACKLOG.md).
 (function(){
   var MTD_RULES=[
     {year:'2024/25',threshold:50000,from:'2026-04-06'},
