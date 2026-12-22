@@ -25,6 +25,10 @@ The launch is the job-first app only. Everything taken out for launch is listed 
 
 ## 1. Bugs to fix before launch
 
+**Update 22 December 2026.** Fixed: 1, 3, 4 (daily limits), 7, 8, 10, 14, 15 and the sign-in box opening
+over a form (17). Part fixed: 2 (payslip photos are now kept, but still only on that phone) and 9 (spaces
+around a ref are trimmed; capitals must still match). Tests: `test/data-safety.test.js`.
+
 ### Data safety (fix first)
 1. **Two phones on one account undo each other's work (tested).** Phone A edited a job to £95,
    deleted another job and added a leg. Phone B, left open since earlier, then logged a £10

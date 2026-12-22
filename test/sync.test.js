@@ -114,7 +114,7 @@ test('the upload only says "Synced" when it actually worked', async () => {
   await page.exposeFunction('__toast', t => toasts.push(t));
   await page.evaluate(() => { const o = showToast; showToast = t => { window.__toast(t); o(t); }; });
   s.offline = true;
-  await page.evaluate(() => supaPushAll(null)); await page.waitForTimeout(500);
+  await page.evaluate(() => { DB.income[0].amount = '41'; supaPushAll(null); }); await page.waitForTimeout(500);
   s.offline = false;
   await page.evaluate(() => supaPushAll(null)); await page.waitForTimeout(500);
   assert.match(toasts[0], /Saved on this phone/);

@@ -105,6 +105,7 @@
   // Reads all the screenshots together in one AI request (or one per SCAN_BATCH), so a route spread
   // over several screenshots is read as a whole. done(result) gets {data, legs, image} or null.
   function scanImages(files,done){
+    var failed='';
     var urls=new Array(files.length),left=files.length;
     files.forEach(function(f,i){readImage(f,function(u){urls[i]=u;if(--left===0)send();});});
     var send=function(){
@@ -118,16 +119,16 @@
         return aiFetch({max_tokens:4000,messages:[{role:'user',content:content}]})
           .then(function(r){return r.json();})
           .then(function(d){
-            if(aiErrorText(d)){showToast('Scan failed: '+aiErrorText(d));return null;}
+            if(aiErrorText(d)){failed=aiErrorText(d);return null;}
             var txt=d.content&&d.content[0]?(d.content[0].text||''):'';
             var m=txt.match(/\{[\s\S]*\}/);
             if(m)try{return JSON.parse(m[0]);}catch(e){}
             return null;
           })
-          .catch(function(){return null;});
+          .catch(function(){failed='no connection';return null;});
       })).then(function(parts){
         parts=parts.filter(Boolean);
-        if(!parts.length){done(null);return;}
+        if(!parts.length){done(null,failed);return;}
         var data={},legs=[];
         parts.forEach(function(p){
           ['amount','job_ref','company'].forEach(function(k){if(data[k]==null&&p[k]!=null&&p[k]!=='')data[k]=p[k];});
@@ -177,10 +178,10 @@
     if(fimgEl&&window.DataTransfer){try{var dt=new DataTransfer();dt.items.add(files[0]);fimgEl.files=dt.files;}catch(e){}}
     var st=document.getElementById('ocr-status');if(st)st.textContent='Scanning…';
     if(files.length>1)showToast('Reading '+files.length+' screenshots…');
-    scanImages(files,function(res){
+    scanImages(files,function(res,failed){
       if(token!==V2.scanToken)return; // form was closed meanwhile
       var st2=document.getElementById('ocr-status');if(st2)st2.textContent='';
-      if(!res){showToast('Scan complete — fill in fields manually');return;}
+      if(!res){showToast(failed?'Scan failed: '+failed:'Couldn\'t read that: fill in the fields manually');return;}
       var legs=res.legs;
       V2.pendingLegs=legs.length?legs:null;
       var pick=function(k){var v=res.data[k];return v!=null&&v!==''?v:null;};
@@ -488,7 +489,7 @@
     if(!ref){ref=useRegRef(first,'');if(!ref){needRef('',id);return;}}
     closeV2JobPage();
     V2.returnTo={ref:ref,id:id};
-    window._incomePrefill={company:first.company||'',jobRef:ref};
+    window._incomePrefill={company:first.company||'',jobRef:ref,date:first.date||''};
     openSheet('income','');
     if(document.getElementById('overlay').className.indexOf('open')<0){V2.returnTo=null;openJobDetail(ref,id);}
   }
@@ -604,13 +605,9 @@
       DB.income=DB.income.filter(function(x){return ids.indexOf(String(x.id))<0;});
       delete DB.jobs[key];
       clearTimeout(window._syncT);
-      try{localStorage.setItem('pt9',JSON.stringify(DB));}catch(e){}
-      try{sessionStorage.setItem('pt9',JSON.stringify(DB));}catch(e){}
+      storeDB();
       render(CTAB);showToast('Job deleted');
-      if(SUPA_USER&&SUPA_SESSION){
-        var left=ids.length;
-        ids.forEach(function(rid){supaDeleteRow('income',rid,function(){if(--left===0)supaPushAll(function(){updateSyncBar();});});});
-      } else if(SUPA_USER){ids.forEach(function(rid){addPendingDelete('income',rid);});}
+      supaDeleteRows('income',ids,function(){supaPushAll(function(){updateSyncBar();});});
     },'Delete job','Cancel');
   }
   // Swipe a job card left to show Delete. Vertical scrolling is left to the browser (touch-action: pan-y).
@@ -683,7 +680,7 @@
   V2.openNudgeList=openNudgeList;
 
   // ── Legs on the job page ──
-  function fmtWhen(d,t){if(!d&&!t)return '';return (d?new Date(d+'T12:00').toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short'}):'')+(t?(d?', ':'')+t:'');}
+  function fmtWhen(d,t){if(!d&&!t)return '';return (d?new Date(d+'T12:00').toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short'}):'')+(t?(d?', ':'')+htmlEsc(t):'');}
   function legsHTML(key){
     var legs=(DB.jobs[key]&&DB.jobs[key].legs)||[];
     var act=[];legs.forEach(function(l,i){if(l.status!=='aborted')act.push(i);});
@@ -742,9 +739,9 @@
     e.target.value='';
     if(!files.length||!ctx)return;
     showToast('Reading '+(files.length>1?files.length+' screenshots':'leg')+'…');
-    scanImages(files,function(res){
+    scanImages(files,function(res,failed){
       var legs=res?res.legs:[];
-      if(!legs.length){showToast('No legs found — add them manually');return;}
+      if(!legs.length){showToast(failed?'Scan failed: '+failed:'No legs found — add them manually');return;}
       saveLegs(ctx,mergeLegs((DB.jobs[ctx.key]&&DB.jobs[ctx.key].legs)||[],legs));
       showToast(legs.length+' leg'+(legs.length>1?'s':'')+' added');
       openJobDetail(ctx.ref||ctx.key,ctx.id);

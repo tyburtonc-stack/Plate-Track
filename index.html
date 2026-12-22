@@ -1449,7 +1449,9 @@ function supaRefreshToken(cb){
   }).then(supaJSON).then(function(x){
     var d=x.d;
     if(!x.r.ok||!d.access_token){
-      // Refresh failed — clear session, ask user to sign in again
+      // Supabase is down or busy: keep the session and try again later.
+      if(x.r.ok||x.r.status>=500||x.r.status===429)return cb&&cb('refresh_unavailable');
+      // Refresh token no longer valid — clear session, ask user to sign in again
       supaSignOut(null);
       updateSyncBar();
       showToast('Session expired — please sign in again');
@@ -1570,10 +1572,38 @@ var _jobMetaPulled=false,JOB_META_STATUS='Not synced yet this session';
 // there are edits (e.g. a deleted note) that haven't uploaded yet, and a pull must not undo them.
 function jobMetaJSON(){var m={jobs:DB.jobs||{},notes:DB.notes||[]};if(DB.imports&&DB.imports.length)m.imports=DB.imports;return JSON.stringify(m);}
 function jobMetaMarkSynced(){try{localStorage.setItem('pt_jobmeta_synced',jobMetaJSON());}catch(e){}}
-function jobMetaDirty(){var last=null;try{last=localStorage.getItem('pt_jobmeta_synced');}catch(e){}return last!==null&&last!==jobMetaJSON();}
-function supaJobMetaPush(cb,force){
-  if(!SUPA_USER||!SUPA_SESSION)return cb&&cb('not_logged_in');
-  if(!_jobMetaPulled&&!force)return cb&&cb('not_pulled');
+function jobMetaBase(){try{return JSON.parse(localStorage.getItem('pt_jobmeta_synced')||'null');}catch(e){return null;}}
+// Same text for the same data whatever order its keys are in (Postgres reorders jsonb keys).
+function canonJSON(v){
+  if(Array.isArray(v))return '['+v.map(canonJSON).join(',')+']';
+  if(v&&typeof v==='object')return '{'+Object.keys(v).filter(function(k){return v[k]!==undefined;}).sort().map(function(k){return JSON.stringify(k)+':'+canonJSON(v[k]);}).join(',')+'}';
+  return v===undefined?'':JSON.stringify(v);
+}
+function jobMetaDirty(){var b=jobMetaBase();return !!b&&canonJSON(b)!==canonJSON(JSON.parse(jobMetaJSON()));}
+// A job entry that was only opened here (jobMeta() makes an empty one) isn't an edit.
+function jobMetaBlank(m){return !m||typeof m!=='object'||Object.keys(m).every(function(k){return !m[k]||(Array.isArray(m[k])&&!m[k].length);});}
+// Three-way merge, item by item: what changed here since the last sync is kept, everything else
+// (including deletes) follows the cloud. base null = never synced: keep both sides, cloud first.
+function mergeKeyed(local,base,cloud){
+  var out={};
+  Object.keys(cloud).concat(Object.keys(local)).forEach(function(k){
+    if(Object.prototype.hasOwnProperty.call(out,k))return;
+    var l=canonJSON(local[k]),c=canonJSON(cloud[k]),b=base?canonJSON(base[k]):'';
+    var useCloud=base?(l===b||(b===''&&c!==''&&jobMetaBlank(local[k]))):c!=='';
+    var v=useCloud?cloud[k]:local[k];
+    if(v!==undefined)out[k]=v;
+  });
+  return out;
+}
+function mergeList(local,base,cloud){
+  var key=function(x){return String(x&&x.id!=null?x.id:canonJSON(x));};
+  // '#' keeps the keys non-numeric, so they stay in list order
+  var map=function(a){var o={};(a||[]).forEach(function(x){o['#'+key(x)]=x;});return o;};
+  var L=map(local),C=map(cloud),m=mergeKeyed(L,base?map(base):null,C),fresh=[],rest=[];
+  Object.keys(m).forEach(function(k){(C[k]===undefined?fresh:rest).push(m[k]);});
+  return fresh.concat(rest); // newest first, as they're added
+}
+function supaJobMetaSend(cb){
   var sent=jobMetaJSON();
   fetch(SUPA_URL+'/rest/v1/users?id=eq.'+encodeURIComponent(SUPA_USER.id),{
     method:'PATCH',
@@ -1583,7 +1613,15 @@ function supaJobMetaPush(cb,force){
     if(r.ok){try{localStorage.setItem('pt_jobmeta_synced',sent);}catch(e){}}
     else console.warn('push job_meta',r.status);
     if(cb)cb(null);
-  }).catch(function(e){if(cb)cb(e.message);});
+  }).catch(function(e){console.warn('job_meta sync',e);if(cb)cb('offline');});
+}
+// Uploads only when something changed here, and merges with the cloud copy first, so a phone
+// that's been open for a while can't undo what another one did.
+function supaJobMetaPush(cb,force){
+  if(!SUPA_USER||!SUPA_SESSION)return cb&&cb('not_logged_in');
+  if(!_jobMetaPulled&&!force)return cb&&cb('not_pulled');
+  if(!force&&jobMetaBase()&&!jobMetaDirty())return cb&&cb(null);
+  supaJobMetaPull(cb);
 }
 function supaJobMetaPull(cb){
   if(!SUPA_USER||!SUPA_SESSION)return cb&&cb('not_logged_in');
@@ -1591,23 +1629,23 @@ function supaJobMetaPull(cb){
   fetch(SUPA_URL+'/rest/v1/users?id=eq.'+encodeURIComponent(SUPA_USER.id)+'&select=job_meta',{headers:h})
     .then(function(r){if(!r.ok)JOB_META_STATUS='Cloud not set up yet: run supabase/job-meta.sql ('+r.status+')';return r.ok?r.json():null;})
     .then(function(rows){
-      if(!rows){if(cb)cb('unavailable');return;}
+      if(!rows||!SUPA_USER){if(cb)cb('unavailable');return;}
       JOB_META_STATUS='Synced at '+new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
       var jm=rows.length?rows[0].job_meta:null;
       _jobMetaPulled=true;
-      if(jobMetaDirty()){supaJobMetaPush(cb,true);return;} // local edits win over the older cloud copy
-      if(jm&&typeof jm==='object'){
-        DB.jobs=jm.jobs&&typeof jm.jobs==='object'?jm.jobs:{};
-        DB.notes=Array.isArray(jm.notes)?jm.notes:[];
-        DB.imports=Array.isArray(jm.imports)?jm.imports:[];
-        jobMetaMarkSynced();
-        saveDB();render(CTAB);renderNotesList();
-        if(cb)cb(null);
-      } else {
-        supaJobMetaPush(cb,true); // first sync from this account: upload what's on the device
-      }
+      if(!jm||typeof jm!=='object'){supaJobMetaSend(cb);return;} // first sync from this account: upload what's on the device
+      var cloud={jobs:jm.jobs&&typeof jm.jobs==='object'?jm.jobs:{},notes:Array.isArray(jm.notes)?jm.notes:[]};
+      if(Array.isArray(jm.imports)&&jm.imports.length)cloud.imports=jm.imports;
+      var base=jobMetaBase(),before=canonJSON(JSON.parse(jobMetaJSON()));
+      DB.jobs=mergeKeyed(DB.jobs||{},base&&(base.jobs||{}),cloud.jobs);
+      DB.notes=mergeList(DB.notes,base&&(base.notes||[]),cloud.notes);
+      DB.imports=mergeList(DB.imports,base&&(base.imports||[]),cloud.imports).slice(0,IMP_KEEP);
+      try{localStorage.setItem('pt_jobmeta_synced',JSON.stringify(cloud));}catch(e){}
+      if(canonJSON(JSON.parse(jobMetaJSON()))!==before){storeDB();render(CTAB);renderNotesList();}
+      if(jobMetaDirty())supaJobMetaSend(cb);
+      else if(cb)cb(null);
     })
-    .catch(function(e){if(cb)cb(e.message);});
+    .catch(function(e){console.warn('job_meta sync',e);if(cb)cb('offline');});
 }
 
 function supaIncomeTypesPush(cb){
@@ -1653,14 +1691,37 @@ function syncBaseFromDB(){var b={income:{},expenses:{}};DB.income.forEach(functi
 // Deletes that couldn't reach the cloud (no signal); retried on the next sync.
 function getPendingDeletes(){try{return JSON.parse(localStorage.getItem('pt_pending_deletes')||'[]');}catch(e){return [];}}
 function setPendingDeletes(a){try{localStorage.setItem('pt_pending_deletes',JSON.stringify(a));}catch(e){}}
-function addPendingDelete(table,id){var a=getPendingDeletes();a.push({t:table,id:String(id)});setPendingDeletes(a);}
-// Delete a row in the cloud; remember it if that fails so it can't come back on the next pull.
-function supaDeleteRow(table,id,cb){
-  if(!SUPA_USER||!SUPA_SESSION){addPendingDelete(table,id);return cb&&cb(false);}
-  var h={'apikey':SUPA_KEY,'Authorization':'Bearer '+SUPA_SESSION.access_token,'Content-Type':'application/json'};
-  fetch(SUPA_URL+'/rest/v1/'+table+'?id=eq.'+encodeURIComponent(String(id)),{method:'DELETE',headers:h})
-    .then(function(r){if(!r.ok){addPendingDelete(table,id);console.warn('Delete sync failed:',r.status);}if(cb)cb(r.ok);})
-    .catch(function(){addPendingDelete(table,id);if(cb)cb(false);});
+function addPendingDelete(table,ids){
+  var a=getPendingDeletes(),has={};a.forEach(function(d){has[d.t+':'+d.id]=1;});
+  [].concat(ids).forEach(function(id){if(!has[table+':'+id])a.push({t:table,id:String(id)});});
+  setPendingDeletes(a);
+}
+function clearPendingDelete(table,ids){
+  var gone={};ids.forEach(function(id){gone[String(id)]=1;});
+  setPendingDeletes(getPendingDeletes().filter(function(d){return d.t!==table||!gone[d.id];}));
+}
+// Counts uploads and deletes, so a download that overlapped one can tell it may be out of date.
+var _syncSeq=0;
+// Delete rows in the cloud. They're remembered until the cloud confirms, so they can't come back
+// on the next pull if there's no signal, the app is closed, or nobody is signed in right now.
+function supaDeleteRows(table,ids,cb){
+  ids=[].concat(ids).map(String);
+  if(!ids.length)return cb&&cb(true);
+  if(!SUPA_USER||!SUPA_SESSION){
+    var base=getSyncBase(),b=base&&base[table]||{};
+    addPendingDelete(table,ids.filter(function(id){return SUPA_USER||b[id]!==undefined;}));
+    return cb&&cb(false);
+  }
+  addPendingDelete(table,ids);
+  var h={'apikey':SUPA_KEY,'Authorization':'Bearer '+SUPA_SESSION.access_token,'Content-Type':'application/json'},ops=[];
+  for(var i=0;i<ids.length;i+=100)(function(part){
+    var q=part.length===1?'eq.'+encodeURIComponent(part[0]):'in.('+part.map(encodeURIComponent).join(',')+')';
+    _syncSeq++;
+    ops.push(fetch(SUPA_URL+'/rest/v1/'+table+'?id='+q,{method:'DELETE',headers:h})
+      .then(function(r){_syncSeq++;if(r.ok)clearPendingDelete(table,part);else console.warn('Delete sync failed:',r.status);return r.ok;})
+      .catch(function(){return false;}));
+  })(ids.slice(i,i+100));
+  Promise.all(ops).then(function(ok){if(cb)cb(ok.every(Boolean));});
 }
 // Receipt photos in cloud storage are deleted with their expense, or when the photo is removed.
 // A delete that can't reach the cloud is kept in pt_pending_receipt_deletes and retried on the next sync.
@@ -1684,8 +1745,8 @@ function retryPendingReceiptDeletes(){
 function retryPendingDeletes(cb){
   retryPendingReceiptDeletes();
   var a=getPendingDeletes();if(!a.length)return cb&&cb();
-  setPendingDeletes([]);var left=a.length;
-  a.forEach(function(d){supaDeleteRow(d.t,d.id,function(){if(--left===0&&cb)cb();});});
+  var of=function(t){return a.filter(function(d){return d.t===t;}).map(function(d){return d.id;});};
+  supaDeleteRows('income',of('income'),function(){supaDeleteRows('expenses',of('expenses'),function(){if(cb)cb();});});
 }
 
 // Three-way merge of this phone's items with the cloud's rows for one table.
@@ -1724,29 +1785,35 @@ function supaFresh(cb){
 function setSyncFailed(on){try{if(on)localStorage.setItem('pt_sync_failed','1');else localStorage.removeItem('pt_sync_failed');}catch(e){}}
 function syncFailed(){try{return !!localStorage.getItem('pt_sync_failed');}catch(e){return false;}}
 
-function supaPushAll(cb){
+// Uploads only the rows added or edited here since the last sync: sending everything would put back
+// rows another device has changed or deleted since. full: send every row (nothing in the cloud yet).
+function supaPushAll(cb,full){
   if(!SUPA_USER||!SUPA_SESSION)return cb&&cb('not_logged_in');
   supaFresh(function(err){
     if(err){setSyncFailed(true);return cb&&cb(err);}
     var uid=SUPA_USER.id;
     var snapshot=syncBaseFromDB();
-    var incRows=DB.income.map(function(x){return incToRow(x,uid);});
-    var expRows=DB.expenses.map(function(x){return expToRow(x,uid);});
+    var base=full?null:getSyncBase();
+    var changed=function(table,list){return list.map(function(x){return SYNC_TABLES[table].to(x,uid);}).filter(function(r){return !base||base[table][r.id]!==rowKey(r);});};
+    var incRows=changed('income',DB.income),expRows=changed('expenses',DB.expenses);
+    var sending=incRows.length||expRows.length||getPendingDeletes().length||jobMetaDirty();
     var h=Object.assign(_supaHdr(),{'Prefer':'resolution=merge-duplicates'});
     var upsert=function(table,rows){
       if(!rows.length)return Promise.resolve(true);
+      _syncSeq++;
       return fetch(SUPA_URL+'/rest/v1/'+table,{method:'POST',headers:h,body:JSON.stringify(rows)})
-        .then(function(r){if(!r.ok)r.text().then(function(t){console.warn('push '+table,r.status,t);});return r.ok;})
+        .then(function(r){_syncSeq++;if(!r.ok)r.text().then(function(t){console.warn('push '+table,r.status,t);});return r.ok;})
         .catch(function(e){console.warn('push '+table+' failed',e);return false;});
     };
-    Promise.all([upsert('income',incRows),upsert('expenses',expRows),new Promise(function(res){supaJobMetaPush(function(){res(true);});})])
+    Promise.all([upsert('income',incRows),upsert('expenses',expRows),new Promise(function(res){supaJobMetaPush(function(e){res(e!=='offline');});})])
       .then(function(ok){
-        if(ok[0]&&ok[1]){
-          setSyncBase(snapshot);setSyncFailed(false);
+        if(ok[0]&&ok[1])setSyncBase(snapshot);
+        if(ok[0]&&ok[1]&&ok[2]){
+          setSyncFailed(false);
           retryPendingDeletes(function(){
             supaUploadPendingReceipts(function(){
               window._lastSync=new Date();updateSyncBar();
-              showToast('☁️ Synced to cloud');
+              if(sending)showToast('☁️ Synced to cloud');
               if(cb)cb(null);
             });
           });
@@ -1759,46 +1826,60 @@ function supaPushAll(cb){
   });
 }
 
-function supaPullAll(cb){
+function supaPullAll(cb,quiet){
   if(!SUPA_USER||!SUPA_SESSION)return cb&&cb('not_logged_in');
   supaFresh(function(err){
     if(err)return cb&&cb(err);
     var uid=encodeURIComponent(SUPA_USER.id);
     var h=_supaHdr(); delete h['Content-Type'];
-    var get=function(table){
-      return fetch(SUPA_URL+'/rest/v1/'+table+'?select=*&user_id=eq.'+uid+'&order=date.desc',{headers:h})
+    // Supabase returns at most 1000 rows per request, so read page by page. A short list would look
+    // like entries deleted on another device.
+    var PAGE=1000;
+    var get=function(table,got){
+      got=got||[];
+      return fetch(SUPA_URL+'/rest/v1/'+table+'?select=*&user_id=eq.'+uid+'&order=date.desc,id.asc&limit='+PAGE+'&offset='+got.length,{headers:h})
         .then(function(r){return r.ok?r.json():r.text().then(function(t){console.warn('pull '+table,r.status,t);return null;});})
+        .then(function(rows){
+          if(!Array.isArray(rows))return null;
+          got=got.concat(rows);
+          return rows.length<PAGE?got:get(table,got);
+        })
         .catch(function(){return null;});
     };
+    var seq=_syncSeq;window._lastPull=Date.now();
     Promise.all([get('income'),get('expenses')]).then(function(res){
       var inc=res[0],exp=res[1];
       // Never replace data on this phone with a partial or failed download.
       if(!Array.isArray(inc)||!Array.isArray(exp)){console.warn('pull failed',inc,exp);return cb&&cb('bad_response');}
       // An empty cloud is treated as "nothing uploaded yet", never as "everything deleted".
-      if(inc.length===0&&exp.length===0){console.log('cloud empty, pushing local');supaPushAll(cb);return;}
+      // Something was uploaded or deleted while this was downloading: it may be out of date, so read again.
+      if(seq!==_syncSeq){supaPullAll(cb,quiet);return;}
+      if(inc.length===0&&exp.length===0){console.log('cloud empty, pushing local');supaPushAll(cb,true);return;}
       var base=getSyncBase(),pend={};
       getPendingDeletes().forEach(function(d){pend[d.t+':'+d.id]=1;});
       var mi=mergeTable('income',DB.income,inc,base&&base.income,pend);
       var me=mergeTable('expenses',DB.expenses,exp,base&&base.expenses,pend);
       DB.income=mi.items;DB.expenses=me.items;
-      saveDB();render(CTAB);
+      storeDB();render(CTAB);
       var after=function(){supaCompaniesPull(function(e){supaIncomeTypesPull(function(){supaJobMetaPull(cb);});});};
       if(mi.changedHere||me.changedHere||getPendingDeletes().length){
         clearTimeout(window._syncT);
         supaPushAll(function(){after();});                       // upload what only this phone had
       } else {
-        setSyncBase(syncBaseFromDB());showToast('☁️ Data loaded');after();
+        setSyncBase(syncBaseFromDB());setSyncFailed(false);if(!quiet)showToast('☁️ Data loaded');after();
       }
     });
   });
 }
 
-// Retry a failed sync when the signal comes back or the app is reopened from the background.
-window.addEventListener('online',function(){if(SUPA_USER&&syncFailed())supaPushAll(null);});
-document.addEventListener('visibilitychange',function(){
-  if(document.visibilityState!=='visible'||!SUPA_USER)return;
-  if(syncFailed())supaPushAll(null);
-});
+// Catch up when the signal comes back or the app is reopened from the background: bring in what other
+// devices did and upload anything that failed. Not while a form is open, so it can't change underneath.
+function syncCatchUp(){
+  if(!SUPA_USER||document.getElementById('overlay').className.indexOf('open')>=0)return;
+  if(syncFailed()||Date.now()-(window._lastPull||0)>60000)supaPullAll(null,true);
+}
+window.addEventListener('online',syncCatchUp);
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')syncCatchUp();});
 
 // ── Receipt Storage ──────────────────────────────────────────────────────
 function compressImage(file, maxPx, quality, cb){
@@ -1862,6 +1943,8 @@ function supaUploadReceipt(file, expenseId, cb){
     xhr.setRequestHeader('Authorization', 'Bearer '+SUPA_SESSION.access_token);
     xhr.setRequestHeader('Content-Type', 'image/jpeg');
     xhr.setRequestHeader('x-upsert', 'true');
+    xhr.timeout=60000;
+    xhr.ontimeout=function(){cb(null, null);};
     xhr.onload=function(){
       console.log('Upload response:', xhr.status, xhr.responseText.substr(0,100));
       if(xhr.status>=200&&xhr.status<300){
@@ -1904,45 +1987,44 @@ function supaGetReceiptUrl(path, cb){
   .catch(function(e){console.warn('Sign URL error:',e);cb(null);});
 }
 
-// Upload any existing base64 receipts to Storage
+// Upload receipt photos that are still only on this phone. One that fails stays here for the next sync.
+var _rcUploading=false;
 function supaUploadPendingReceipts(cb){
-  if(!SUPA_USER||!SUPA_SESSION)return cb&&cb();
+  if(!SUPA_USER||!SUPA_SESSION||_rcUploading)return cb&&cb();
   var pending=DB.expenses.filter(function(e){
     return e.receiptImage&&(e.receiptImage.indexOf('data:image')===0||e.receiptImage.indexOf('idb:')===0);
-  });
+  }).map(function(e){return {id:String(e.id),ref:e.receiptImage};});
   if(pending.length===0)return cb&&cb();
-  var done=0;
-  pending.forEach(function(exp){
-    var localRef=exp.receiptImage;
-    receiptData(localRef,function(dataUrl){
-    // Convert base64 to blob
-    var parts=(dataUrl||'').split(',');
-    var mimeMatch=parts[0].match(/:(.*?);/);
-    if(!mimeMatch||!parts[1]){done++;if(done===pending.length){saveDB();if(cb)cb();}return;}
-    var mime=mimeMatch[1];
-    var raw=atob(parts[1]);
-    var arr=new Uint8Array(raw.length);
-    for(var i=0;i<raw.length;i++)arr[i]=raw.charCodeAt(i);
-    var blob=new Blob([arr],{type:mime});
-    var file=new File([blob],'receipt',{type:mime});
-    // Compress before uploading existing receipts too
-    compressImage(file, 1200, 0.82, function(compressed){
-    supaUploadReceipt(compressed, exp.id, function(err, path){
-      if(path){
-        exp.receiptImage='supabase:'+path;
-        if(localRef.indexOf('idb:')===0)rsDel(localRef.slice(4));
-        // Update in expenses table too
-        var h=Object.assign(_supaHdr(),{'Prefer':'resolution=merge-duplicates'});
-        fetch(SUPA_URL+'/rest/v1/expenses?id=eq.'+exp.id,{
-          method:'PATCH',headers:h,
-          body:JSON.stringify({receipt_image:'supabase:'+path})
-        }).catch(function(){});
-      }
-      done++;
-      if(done===pending.length){saveDB();if(cb)cb();}
+  var left=pending.length,changed=false;
+  _rcUploading=true;
+  var finish=function(){
+    if(--left)return;
+    _rcUploading=false;
+    if(changed)saveDB(); // only when something uploaded: saving starts another sync
+    if(cb)cb();
+  };
+  pending.forEach(function(p){
+    receiptData(p.ref,function(dataUrl){
+      var parts=(dataUrl||'').split(','),mimeMatch=parts[0].match(/:(.*?);/);
+      if(!mimeMatch||!parts[1])return finish();
+      var file;
+      try{
+        var raw=atob(parts[1]),arr=new Uint8Array(raw.length);
+        for(var i=0;i<raw.length;i++)arr[i]=raw.charCodeAt(i);
+        file=new File([arr],'receipt',{type:mimeMatch[1]});
+      }catch(e){return finish();}
+      supaUploadReceipt(file,p.id,function(err,path){
+        if(!path)return finish();
+        // Look the expense up again: a sync may have replaced or removed it during the upload
+        var exp=DB.expenses.filter(function(e){return String(e.id)===p.id;})[0];
+        if(!exp)supaDeleteReceipt('supabase:'+path);
+        else if(exp.receiptImage===p.ref){
+          exp.receiptImage='supabase:'+path;changed=true;
+          if(p.ref.indexOf('idb:')===0)rsDel(p.ref.slice(4));
+        }
+        finish();
+      });
     });
-    }); // end compressImage
-    }); // end receiptData
   });
 }
 
@@ -2020,17 +2102,21 @@ function loadDB(){
   // every request. It's still read above as a last-resort fallback; expire it now.
   try{if(document.cookie.indexOf('pt9=')>=0)document.cookie='pt9=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; SameSite=Lax';}catch(e){}
 }
-function saveDB(){
+// Save on this phone only; saveDB() also schedules an upload.
+function storeDB(){
   var s=JSON.stringify(DB);
   try{localStorage.setItem('pt9',s);}catch(e){showToast('⚠️ Storage full — data may not be saved. Free up space in your browser settings.');}
   try{sessionStorage.setItem('pt9',s);}catch(e){}
+}
+function saveDB(){
+  storeDB();
   if(SUPA_USER&&SUPA_SESSION){clearTimeout(window._syncT);window._syncT=setTimeout(function(){supaPushAll(function(){updateSyncBar();});},2000);}
 }
 loadDB();loadGoal();
 setTimeout(migrateLocalReceipts,300);
 try{var _psArr=localStorage.getItem('pt_payslips');if(_psArr)PAYSLIPS=JSON.parse(_psArr);}catch(e){}
 if(!PAYSLIPS.length){try{var _psOld=localStorage.getItem('pt_payslip');if(_psOld){var _po=JSON.parse(_psOld);if(_po&&(_po.image||_po.manualTotal||(_po.items&&_po.items.length))){if(!_po.id)_po.id=newid();if(!_po.grpMatched)_po.grpMatched=true;if(!_po.grpMissing)_po.grpMissing=true;if(_po.grpExtra==null)_po.grpExtra=false;if(!Array.isArray(_po.items))_po.items=[];PAYSLIPS.push(_po);}}}catch(e){}}
-function savePayslips(){try{localStorage.setItem('pt_payslips',JSON.stringify(PAYSLIPS));}catch(e){}}
+function savePayslips(){try{localStorage.setItem('pt_payslips',JSON.stringify(PAYSLIPS));}catch(e){showToast('⚠️ Storage full: this payslip won\'t be kept. Remove an old one and try again');}}
 try{var al=localStorage.getItem('pt_alloc');if(al){var alp=JSON.parse(al);ALLOC.invest=alp.invest||20;ALLOC.bills=alp.bills||10;}}catch(e){}
 
 // --- Helpers ---
@@ -2059,7 +2145,8 @@ function fdatePeriod(from,to){
   return fdateShort(from)+' – '+fdateShort(to);
 }
 function today(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
-function newid(){return Date.now()+Math.floor(Math.random()*9999);}
+// Always higher than the last one: a job's first entry is told apart from pay added later by its id.
+function newid(){return newid.last=Math.max(Date.now(),(newid.last||0)+1);}
 function htmlEsc(s){var m={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};return(s==null?'':String(s)).replace(/[&<>"']/g,function(c){return m[c];});}
 function isReimbursedCat(cat){for(var i=0;i<REIMBURSED_CATS.length;i++){if(REIMBURSED_CATS[i]===cat)return true;}return false;}
 function inDateRange(d,from,to){if(!from&&!to)return true;if(from&&d<from)return false;if(to&&d>to)return false;return true;}
@@ -2544,7 +2631,7 @@ function finishOnboarding(){
   var ob=document.getElementById('onboarding');
   if(ob)ob.className='onboarding';
   rDash();
-  if(!SUPA_USER)setTimeout(function(){showAuthModal();},600);
+  setTimeout(offerSignIn,600);
 }
 
 // --- Postcode → Miles auto-calc ---
@@ -2581,7 +2668,7 @@ function calcMilesFromPostcodes(){
       if(isNaN(rounded)||rounded<0){showToast('Could not calculate distance \u2014 check postcodes');return;}
       var mEl=document.getElementById('f5');
       if(mEl){mEl.value=rounded;if(mEl.oninput)mEl.oninput();}
-      showToast('&#x2705; '+rounded+' miles ('+sp+' \u2192 '+ep+')');
+      showToast('\u2705 '+rounded+' miles ('+sp+' \u2192 '+ep+')');
     });
   });
 }
@@ -2879,10 +2966,21 @@ function doExportWrite(receipts){
   var out=Object.assign({},DB);if(Object.keys(receipts).length)out.receipts=receipts;
   try{var blob=new Blob([JSON.stringify(out,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='platetrack-'+today()+'.json';document.body.appendChild(a);a.click();setTimeout(function(){document.body.removeChild(a);URL.revokeObjectURL(url);},100);showToast('Backup downloaded!');}catch(e){showToast('Export failed');}
 }
+// Restoring replaces everything, so entries the backup doesn't have must go from the cloud too, or the
+// next sync brings them back. saveDB() after a restore starts the sync that deletes them.
+function restoreDeletes(d){
+  var base=getSyncBase();
+  ['income','expenses'].forEach(function(t){
+    var keep={},known=base?base[t]:{};
+    d[t].forEach(function(x){keep[String(x.id)]=1;});
+    clearPendingDelete(t,Object.keys(keep));
+    addPendingDelete(t,Object.keys(known).filter(function(id){return !keep[id];}));
+  });
+}
 document.getElementById('impfile').onchange=function(e){
   var f=e.target.files[0];if(!f)return;
   var r=new FileReader();
-  r.onload=function(ev){try{var d=JSON.parse(ev.target.result);if(!d.income||!d.expenses)throw new Error('bad');if(!confirm('Replace all data with this backup?'))return;var rc=d.receipts||{};delete d.receipts;DB=d;if(!DB.jobs)DB.jobs={};if(!DB.notes)DB.notes=[];Object.keys(rc).forEach(function(k){rsPut(k,rc[k]);});saveDB();setTimeout(migrateLocalReceipts,300);showToast('Restored '+DB.income.length+' income + '+DB.expenses.length+' expense records!');render(CTAB);}catch(e2){showToast('Invalid backup file');}};
+  r.onload=function(ev){try{var d=JSON.parse(ev.target.result);if(!Array.isArray(d.income)||!Array.isArray(d.expenses))throw new Error('bad');if(!confirm('Replace all data with this backup?'+(SUPA_USER?' Entries that aren\'t in it are also deleted from your account and your other devices.':'')))return;var rc=d.receipts||{};delete d.receipts;restoreDeletes(d);DB=d;if(!DB.jobs)DB.jobs={};if(!DB.notes)DB.notes=[];if(!DB.imports)DB.imports=[];if(!DB.jobOrder)DB.jobOrder={};Object.keys(rc).forEach(function(k){rsPut(k,rc[k]);});saveDB();setTimeout(migrateLocalReceipts,300);showToast('Restored '+DB.income.length+' income + '+DB.expenses.length+' expense records!');render(CTAB);}catch(e2){showToast('Invalid backup file');}};
   r.readAsText(f);e.target.value='';
 };
 function generateReport(){
@@ -3573,18 +3671,9 @@ function impRemove(bid){
     goneExp.forEach(function(x){supaDeleteReceipt(x.receiptImage);});
     DB.imports=DB.imports.filter(function(x){return x.id!==bid;});
     clearTimeout(window._syncT);
-    try{localStorage.setItem('pt9',JSON.stringify(DB));}catch(e){}
-    try{sessionStorage.setItem('pt9',JSON.stringify(DB));}catch(e){}
-    if(SUPA_USER&&SUPA_SESSION){
-      var h={'apikey':SUPA_KEY,'Authorization':'Bearer '+SUPA_SESSION.access_token,'Content-Type':'application/json'},ops=[];
-      [['income',l.income],['expenses',l.expenses]].forEach(function(t){
-        for(var i=0;i<t[1].length;i+=100){
-          var ids=t[1].slice(i,i+100).map(function(x){return encodeURIComponent(String(x.id));}).join(',');
-          ops.push(fetch(SUPA_URL+'/rest/v1/'+t[0]+'?id=in.('+ids+')',{method:'DELETE',headers:h}).then(function(r){if(!r.ok)r.text().then(function(tx){console.warn('Import remove sync failed:',r.status,tx);});}).catch(function(e){console.warn('Import remove sync error:',e);}));
-        }
-      });
-      Promise.all(ops).then(function(){supaPushAll(function(){updateSyncBar();});});
-    }
+    storeDB();
+    var idsOf=function(list){return list.map(function(x){return x.id;});};
+    supaDeleteRows('income',idsOf(l.income),function(){supaDeleteRows('expenses',idsOf(l.expenses),function(){supaPushAll(function(){updateSyncBar();});});});
     render(CTAB);impRender();showToast('Removed '+n+' imported entr'+(n===1?'y':'ies'));
   },'Remove');
 }
@@ -3679,15 +3768,15 @@ document.getElementById('payslipfile').onchange=function(e){
   var f=e.target.files[0];if(!f)return;
   var r=new FileReader();
   r.onload=function(ev){
-    var idx;
+    var idx,ps;
     if(_PS_EDIT_IDX!==null&&PAYSLIPS[_PS_EDIT_IDX]){
       idx=_PS_EDIT_IDX;
-      var ps=PAYSLIPS[idx];
+      ps=PAYSLIPS[idx];
       ps.image=ev.target.result;ps.manualTotal='';ps.status='';
       ps.periodFrom='';ps.periodTo='';ps.items=[];
       ps.grpMatched=true;ps.grpMissing=true;ps.grpExtra=false;
     } else {
-      var ps=newPayslip();ps.image=ev.target.result;
+      ps=newPayslip();ps.image=ev.target.result;
       PAYSLIPS.push(ps);idx=PAYSLIPS.length-1;
     }
     _PS_EDIT_IDX=null;
@@ -3695,10 +3784,12 @@ document.getElementById('payslipfile').onchange=function(e){
     if(CTAB===3)rSummary();
     ocrPayslip(f,idx);
   };
-  r.readAsDataURL(f);e.target.value='';
+  // Kept small: browser storage is about 5 MB in all, and one full-size photo fills it
+  compressImage(f,1200,0.6,function(blob){r.readAsDataURL(blob);});e.target.value='';
 };
 
 function ocrPayslip(file,idx){
+  var slip=PAYSLIPS[idx];
   PAYSLIPS[idx].status='scanning';
   savePayslips();
   if(CTAB===3)rSummary();
@@ -3716,8 +3807,8 @@ function ocrPayslip(file,idx){
       })
       .then(function(r){return r.json();})
       .then(function(d){
-        if(!PAYSLIPS[idx]){return;}
-        if(aiErrorText(d))showToast('Payslip scan failed: '+aiErrorText(d));
+        idx=PAYSLIPS.indexOf(slip);if(idx<0)return; // removed meanwhile; others may have moved up
+        if(aiErrorText(d))throw new Error(aiErrorText(d));
         if(!d.content||!d.content[0])console.warn('Unexpected API response',d);
         var txt=d.content&&d.content[0]?(d.content[0].text||''):'';
         var m=txt.match(/\{[\s\S]*\}/);
@@ -3751,12 +3842,13 @@ function ocrPayslip(file,idx){
           }
         }
       })
-      .catch(function(){
-        if(!PAYSLIPS[idx]){return;}
+      .catch(function(err){
+        idx=PAYSLIPS.indexOf(slip);if(idx<0)return;
+        console.warn('Payslip scan',err);
         PAYSLIPS[idx].status='error';
         savePayslips();
         if(CTAB===3)rSummary();
-        showToast('Scan failed — enter details manually');
+        showToast('Scan failed'+(err&&err.message&&err.name==='Error'?': '+err.message:' — enter details manually'));
         showPayslipPeriodPrompt(idx);
       });
     };
@@ -4879,7 +4971,7 @@ function buildIncomeListHTML(items){
         html+='<div class="swipe-delete-btn" onclick="swipeDelete(\'income\',\''+x.id+'\')" style="border-radius:0"><span>&#x1F5D1;</span>Delete</div>';
         html+='<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--border);cursor:pointer;background:var(--card)" onclick="openSheet(\'income\',\''+x.id+'\')">'
           +'<div>'+typebadge(x.incomeType||'Delivery')+' <span style="font-size:13px;color:var(--text)">'+money(x.amount)+'</span>'
-          +'<div style="font-size:11px;color:var(--text4);margin-top:2px">'+fdateShort(x.date)+(mins>0?' &middot; '+fmtHours(mins):'')+(x.miles?' &middot; '+x.miles+' mi':'')+'</div></div>'
+          +'<div style="font-size:11px;color:var(--text4);margin-top:2px">'+fdateShort(x.date)+(mins>0?' &middot; '+fmtHours(mins):'')+(x.miles?' &middot; '+htmlEsc(x.miles)+' mi':'')+'</div></div>'
           +'<span style="font-size:18px;color:var(--text4)">&#x203A;</span></div>';
         html+='</div>';
       });
@@ -5198,7 +5290,7 @@ function jobOverviewCardHTML(g,key){
   var miles=jobMetaPick(g.items,'miles');
   var detailRef=g.ref?g.ref:('__'+firstItem.id);
   var fallbackId=String(firstItem.id||'');
-  return '<div class="job-card" data-key="'+(key||detailRef)+'" data-date="'+g.date+'" data-detail-ref="'+detailRef+'" data-detail-fid="'+fallbackId+'" onclick="openJobDetail(this.dataset.detailRef,this.dataset.detailFid)" style="flex-direction:column;align-items:stretch;gap:0;cursor:pointer;margin-bottom:10px">'
+  return '<div class="job-card" data-key="'+htmlEsc(key||detailRef)+'" data-date="'+htmlEsc(g.date)+'" data-detail-ref="'+htmlEsc(detailRef)+'" data-detail-fid="'+htmlEsc(fallbackId)+'" onclick="openJobDetail(this.dataset.detailRef,this.dataset.detailFid)" style="flex-direction:column;align-items:stretch;gap:0;cursor:pointer;margin-bottom:10px">'
     +'<div style="display:flex;justify-content:space-between;align-items:center">'
     +'<div class="job-card-left"><div class="job-card-top">'+cobadge(g.company)+'<span class="job-card-ref">'+htmlEsc(g.ref||'Job')+'</span>'+jobStatusChip(g.ref)+'</div>'
     +'<div class="job-card-meta">'+fdateShort(g.date)+(miles?' &middot; '+htmlEsc(String(miles))+' mi':'')+(g.items.length>1?' &middot; '+g.items.length+' entries':'')+'</div></div>'
@@ -5286,7 +5378,7 @@ function openJobDetail(jobRef,fallbackId){
       var entry=expsBySubtype[label];
       var color=entry.reimb?'var(--success)':'var(--orange)';
       expRowsHTML+='<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">'
-        +'<span style="font-size:14px;color:var(--text2)">'+entry.icon+' '+label+'</span>'
+        +'<span style="font-size:14px;color:var(--text2)">'+entry.icon+' '+htmlEsc(label)+'</span>'
         +'<span style="font-size:15px;font-weight:700;color:'+color+'">'+money(entry.total)+'</span>'
         +'</div>';
     });
@@ -5299,10 +5391,10 @@ function openJobDetail(jobRef,fallbackId){
   }
   var metaHTML='<div style="font-size:13px;color:var(--text4);margin-top:4px;display:flex;gap:10px;flex-wrap:wrap">'
     +'<span>'+fdateShort(date)+'</span>'+jobStatusChip(jobRef)
-    +(miles?'<span>&#x1F4CD; '+miles+' mi</span>':'')
+    +(miles?'<span>&#x1F4CD; '+htmlEsc(miles)+' mi</span>':'')
     +(totalMins>0?'<span>&#x23F1; '+fmtHours(totalMins)+'</span>':'')
     +(registration?'<span>&#x1F697; '+htmlEsc(registration)+'</span>':'')
-    +((startPostcode||endPostcode)?'<span>'+(startPostcode||'?')+' &rarr; '+(endPostcode||'?')+'</span>':'')
+    +((startPostcode||endPostcode)?'<span>'+htmlEsc(startPostcode||'?')+' &rarr; '+htmlEsc(endPostcode||'?')+'</span>':'')
     +'</div>';
   var overlay=document.createElement('div');
   overlay.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:99999;display:flex;align-items:flex-end;justify-content:center;padding:0;overflow:hidden';
@@ -5317,7 +5409,7 @@ function openJobDetail(jobRef,fallbackId){
     +'<div style="overflow-y:auto;flex:1;padding:0 20px 8px">'
     +(notes.length>0
       ?'<div style="padding-top:16px"><div style="font-size:11px;font-weight:700;color:var(--text4);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px">Notes</div>'
-      +'<div style="font-size:14px;color:var(--text2);line-height:1.6;white-space:pre-wrap">'+notes.join('\n')+'</div></div>'
+      +'<div style="font-size:14px;color:var(--text2);line-height:1.6;white-space:pre-wrap">'+htmlEsc(notes.join('\n'))+'</div></div>'
       :'')
     +'<div style="padding-top:16px">'
     +'<div style="font-size:11px;font-weight:700;color:var(--text4);text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px">Income</div>'
@@ -5378,7 +5470,7 @@ function openJobDetail(jobRef,fallbackId){
   if(_jdNote)_jdNote.addEventListener('click',function(){
     overlay.remove();showJobNotePrompt(jobRef,fallbackId);
   });
-  overlay.querySelector('.jd-addinc').addEventListener('click',function(){window._incomePrefill={company:company,jobRef:prefillRef};overlay.remove();openSheet('income','');});
+  overlay.querySelector('.jd-addinc').addEventListener('click',function(){window._incomePrefill={company:company,jobRef:prefillRef,date:incomeEntries[incomeEntries.length-1].date};overlay.remove();openSheet('income','');});
   overlay.querySelector('.jd-addexp').addEventListener('click',function(){window._expensePrefill={company:company,jobRef:prefillRef};overlay.remove();openSheet('expense','');});
   overlay.addEventListener('click',function(e){if(e.target===overlay)overlay.remove();});
 }
@@ -5812,7 +5904,7 @@ function startPlaidLink(){
           institution_id:metadata.institution?metadata.institution.institution_id:''
         }).then(function(res){
           if(res.error){showToast('Error: '+res.error);return;}
-          showToast('&#x2705; '+res.institution_name+' connected!');
+          showToast('\u2705 '+res.institution_name+' connected!');
           loadBankConnections();
         });
       },
@@ -5849,7 +5941,7 @@ function syncBankTransactions(){
   bankFetch('/sync-transactions',{connection_id:BANK_CONNECTIONS[0].id}).then(function(data){
     BANK_SYNCING=false;
     if(data.error){showToast('Sync error: '+data.error);render(CTAB);return;}
-    showToast('&#x2705; '+data.added+' new transaction'+(data.added!==1?'s':'')+' found');
+    showToast('\u2705 '+data.added+' new transaction'+(data.added!==1?'s':'')+' found');
     loadPendingTransactions();
   }).catch(function(e){BANK_SYNCING=false;render(CTAB);showToast('Sync failed');console.warn(e);});
 }
@@ -5907,7 +5999,7 @@ function approveAllBankTxns(){
   PENDING_TXN=[];
   saveDB();
   playExpenseSound();
-  showToast('&#x2705; '+count+' expense'+(count!==1?'s':'')+' added');
+  showToast('\u2705 '+count+' expense'+(count!==1?'s':'')+' added');
   render(CTAB);
   if(SUPA_USER&&SUPA_SESSION){clearTimeout(window._syncT);window._syncT=setTimeout(function(){supaPushAll(function(){updateSyncBar();});},2000);}
 }
@@ -5934,7 +6026,7 @@ function openSheet(type,id){
   if(type==='income'){
     var fd2=rec?rec.date:today(),fco=rec?rec.company:(COMPANIES.length>0?COMPANIES[0].name:'');
     var fam=rec?(rec.amount||''):'',fjr=rec?(rec.jobRef||''):'',fml=rec?(rec.miles||''):'';
-    if(!isEdit&&window._incomePrefill){fco=window._incomePrefill.company||fco;fjr=window._incomePrefill.jobRef||fjr;window._incomePrefill=null;}
+    if(!isEdit&&window._incomePrefill){fco=window._incomePrefill.company||fco;fjr=window._incomePrefill.jobRef||fjr;fd2=window._incomePrefill.date||fd2;window._incomePrefill=null;}
     var fds=rec?(rec.description||''):'',fst=rec?(rec.startTime||''):'',fet=rec?(rec.endTime||''):'';
     var fit=rec?(rec.incomeType||INCOME_TYPES[0]||'Delivery'):INCOME_TYPES[0]||'Delivery',freg=rec?(rec.registration||''):'';
     var fsp=rec?(rec.startPostcode||''):'',fep=rec?(rec.endPostcode||''):'';
@@ -6201,10 +6293,13 @@ function ocrIncomeReceipt(file){
 
 function doSave(){
   var date=document.getElementById('f1').value,amount=document.getElementById('f3').value;
-  if(ETYP==='income'){
-    if(!date||!amount){alert('Please enter a date and amount.');return;}
-  } else {
-    if(!date||!amount){alert('Please enter a date and amount.');return;}
+  if(!date||!amount){alert('Please enter a date and amount.');return;}
+  // An imported deduction can be negative, so an existing one can still be edited
+  if(!(parseFloat(amount)>0)){
+    var _was=EID?(ETYP==='income'?DB.income:DB.expenses).filter(function(x){return String(x.id)===EID;})[0]:null;
+    if(!_was||parseFloat(_was.amount||0)>0){alert('Please enter an amount above £0.');return;}
+  }
+  if(ETYP!=='income'){
     var _catVal=document.getElementById('f_cat').value;
     if(!_catVal){alert('Please select a category.');return;}
   }
@@ -6218,7 +6313,7 @@ function doSave(){
       if(_sim.length>0)_dupMsg='You already have a '+htmlEsc(_co)+' job on '+fdateShort(date)+' for '+money(_sim[0].amount)+'.<br>Add another?';
     } else {
       var _cat=document.getElementById('f_cat').value;
-      var _jobRef=document.getElementById('f4c').value;
+      var _jobRef=document.getElementById('f4c').value.trim();
       var _ex=DB.expenses.filter(function(x){return _jobRef&&x.jobRef===_jobRef&&x.category===_cat&&parseFloat(x.amount||0)===_amt;});
       if(_ex.length>0)_dupMsg='You already have a '+htmlEsc(_cat)+' expense for '+money(_amt)+' linked to job '+htmlEsc(_jobRef)+'.<br>Add another?';
     }
@@ -6235,7 +6330,7 @@ function doSave(){
       company:document.getElementById('f_co').value,
       incomeType:document.getElementById('f_type').value,
       amount:amount,
-      jobRef:document.getElementById('f4').value,
+      jobRef:document.getElementById('f4').value.trim(),
       startTime:document.getElementById('f_start')?document.getElementById('f_start').value:'',
       endTime:document.getElementById('f_end')?document.getElementById('f_end').value:'',
       miles:document.getElementById('f5')?document.getElementById('f5').value:'',
@@ -6253,29 +6348,19 @@ function doSave(){
       category:document.getElementById('f_cat').value,
       amount:amount,
       company:document.getElementById('f_exco')?document.getElementById('f_exco').value:'',
-      jobRef:document.getElementById('f4c')?document.getElementById('f4c').value:'',
+      jobRef:document.getElementById('f4c')?document.getElementById('f4c').value.trim():'',
       receipt:document.getElementById('f4')?document.getElementById('f4').value:'',
       description:document.getElementById('f5')?document.getElementById('f5').value:'',
       receiptImage:existingImg};
     if(imgEl&&imgEl.files&&imgEl.files[0]){
       var file=imgEl.files[0],ci=item,ceid=EID;
-      if(SUPA_USER&&SUPA_SESSION){
-        // Upload to Supabase Storage
-        showToast('Uploading receipt...');
-        supaUploadReceipt(file, ci.id, function(err, path){
-          ci.receiptImage=path?'supabase:'+path:'';
-          if(ceid){for(var i=0;i<DB.expenses.length;i++){if(String(DB.expenses[i].id)===ceid){DB.expenses[i]=ci;break;}}}else DB.expenses.unshift(ci);
-          saveDB();closeSheet();render(CTAB);
-          if(!ceid)playExpenseSound();
-          showToast(path?'✓ Saved with receipt':'✓ Saved (receipt upload failed)');
-          checkMilestones();
-        });
-      } else {
-        // Fallback: store as base64 locally
-        var reader=new FileReader();
-        reader.onload=function(ev){storeLocalReceipt(String(ci.id),ev.target.result,function(ref){ci.receiptImage=ref;if(ceid){for(var i=0;i<DB.expenses.length;i++){if(String(DB.expenses[i].id)===ceid){DB.expenses[i]=ci;break;}}}else DB.expenses.unshift(ci);saveDB();closeSheet();render(CTAB);if(!ceid)playExpenseSound();showToast('✓ Saved with receipt');checkMilestones();});};
-        compressImage(file,RECEIPT_MAX_PX,0.7,function(blob){reader.readAsDataURL(blob);});
-      }
+      // Save on the phone straight away, signed in or not; the sync then uploads the photo. Waiting for
+      // the upload here lost the photo (or the whole expense) when the signal was bad.
+      var saveBtn=document.getElementById('save-btn');if(saveBtn)saveBtn.disabled=true;
+      var reader=new FileReader();
+      reader.onload=function(ev){storeLocalReceipt(String(ci.id),ev.target.result,function(ref){ci.receiptImage=ref;if(ceid){for(var i=0;i<DB.expenses.length;i++){if(String(DB.expenses[i].id)===ceid){DB.expenses[i]=ci;break;}}}else DB.expenses.unshift(ci);saveDB();closeSheet();render(CTAB);if(!ceid)playExpenseSound();showToast('✓ Saved with receipt');checkMilestones();});};
+      reader.onerror=function(){if(saveBtn)saveBtn.disabled=false;showToast('Couldn\'t read that photo. Try another one');};
+      compressImage(file,RECEIPT_MAX_PX,0.7,function(blob){reader.readAsDataURL(blob);});
       return;
     }
     if(EID){for(var i=0;i<DB.expenses.length;i++){if(String(DB.expenses[i].id)===EID){DB.expenses[i]=item;break;}}}else DB.expenses.unshift(item);
@@ -6321,12 +6406,9 @@ function doDelete(){
       if(_gone)supaDeleteReceipt(_gone.receiptImage);
     }
     clearTimeout(window._syncT);
-    try{localStorage.setItem('pt9',JSON.stringify(DB));}catch(e){}
-    try{sessionStorage.setItem('pt9',JSON.stringify(DB));}catch(e){}
+    storeDB();
     closeSheet();render(CTAB);showToast('Deleted');
-    if(SUPA_USER&&SUPA_SESSION){
-      supaDeleteRow(table,_eid,function(){supaPushAll(function(){updateSyncBar();});});
-    } else if(SUPA_USER){addPendingDelete(table,_eid);}
+    supaDeleteRows(table,_eid,function(){supaPushAll(function(){updateSyncBar();});});
   });
 }
 
@@ -6453,6 +6535,12 @@ function showAuthModal(){
   if(sub)sub.style.color=isDark?'#8B949E':'#57606A';
   var title=document.querySelector('#auth-modal [style*="font-size:24px"]');
   if(title)title.style.color=isDark?'#F0F6FF':'#0D1117';
+}
+// The sign-in box offered on opening the app: not over something the driver has already started.
+function offerSignIn(){
+  if(SUPA_USER||document.getElementById('onboarding').className.indexOf('show')>=0)return;
+  if(document.querySelector('.overlay.open,.modal-overlay.open,.imp-overlay.open,.v2-chooser,.v2-jobpage'))return;
+  showAuthModal();
 }
 function hideAuthModal(){var m=document.getElementById('auth-modal');if(m)m.style.display='none';}
 
@@ -6582,7 +6670,7 @@ function updateSyncBar(){
   if(dot)dot.style.display='none';
 }
 
-function syncNow(){if(!SUPA_USER){showAuthModal();return;}supaPushAll(function(){updateSyncBar();});}
+function syncNow(){if(!SUPA_USER){showAuthModal();return;}supaPullAll(function(e){updateSyncBar();if(e)showToast('Couldn\'t sync. Check your internet and try again');});}
 
 function signOut(){
   if(!confirm('Sign out? Your local data stays on this device.'))return;
@@ -6627,7 +6715,7 @@ function dashSearchJobs(val){
     var isF=FYR!=='All'||FCO!=='All'||FDFROM||FDTO;
     src=isF
       ? getIncome().slice().sort(function(a,b){var dd=new Date(b.date)-new Date(a.date);return dd!==0?dd:Number(b.id)-Number(a.id);})
-      : (function(){var td=new Date().toISOString().split('T')[0];return DB.income.filter(function(i){return i.date===td;}).slice().reverse();})();
+      : (function(){var td=today();return DB.income.filter(function(i){return i.date===td;}).slice().reverse();})();
   }
   var filtered=val?src.filter(function(x){return dashMatchesSearch(x,q);}):src;
   var el=document.getElementById('dash-jobs-outer')||document.getElementById('dash-jobs-list');
@@ -6660,7 +6748,7 @@ if(handleAuthRedirect()){
     supaNamePull(function(){supaIncomeTypesPull(function(){supaPullAll(function(){loadBankConnections();});});});
   }
 } else {
-  setTimeout(function(){if(!SUPA_USER&&document.getElementById('onboarding').className.indexOf('show')<0)showAuthModal();},1500);
+  setTimeout(offerSignIn,1500);
 }
 // Auto-refresh token every 50 minutes to keep session alive
 setInterval(function(){
@@ -6833,13 +6921,10 @@ function doSwipeDelete(type,id){
     if(gone)supaDeleteReceipt(gone.receiptImage);
   }
   clearTimeout(window._syncT);
-  try{localStorage.setItem('pt9',JSON.stringify(DB));}catch(e){}
-  try{sessionStorage.setItem('pt9',JSON.stringify(DB));}catch(e){}
+  storeDB();
   render(CTAB);
   showToast('Deleted');
-  if(SUPA_USER&&SUPA_SESSION){
-    supaDeleteRow(table,sid,function(){supaPushAll(function(){updateSyncBar();});});
-  }
+  supaDeleteRows(table,sid,function(){supaPushAll(function(){updateSyncBar();});});
 }
 
 
