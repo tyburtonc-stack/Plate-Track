@@ -5,7 +5,8 @@
 //  - each quarter's figures and the cumulative year-to-date totals that a quarterly update sends,
 //    with expenses in HMRC's self-employment categories, and the deadlines (7 Aug, 7 Nov, 7 Feb, 7 May)
 //  - a CSV for an accountant or bridging software.
-// It doesn't send anything to HMRC (that needs HMRC-recognised software; see plans/BACKLOG.md).
+// Connecting to HMRC and sending the updates is in mtd-hmrc.js. Until that is connected,
+// each quarter still has a local Sent tick so the records screen keeps working offline.
 (function(){
   var MTD_RULES=[
     {year:'2024/25',threshold:50000,from:'2026-04-06'},
@@ -28,6 +29,29 @@
   function shortDate(ds){return parseYMD(ds).toLocaleDateString('en-GB',{day:'numeric',month:'short'});}
   function useCalendar(){try{return localStorage.getItem('pt_mtd_calendar')==='1';}catch(e){return false;}}
   function sentMap(){try{return JSON.parse(localStorage.getItem('pt_mtd_sent')||'{}');}catch(e){return {};}}
+  function hmrcOn(){return !!(window.MTD_HMRC&&window.MTD_HMRC.connected&&window.MTD_HMRC.nino);}
+  function hmrcYear(ty){return String(ty||'').replace('/','-');}
+  function hmrcDetail(q){
+    var obs=(window.MTD_HMRC&&window.MTD_HMRC.obligations)||[];
+    for(var i=0;i<obs.length;i++){
+      var details=obs[i].obligationDetails||obs[i].obligations||[];
+      for(var j=0;j<details.length;j++){
+        if(details[j].periodEndDate===q.to)return details[j];
+      }
+    }
+    return null;
+  }
+  function quarterSent(q,sent){
+    if(hmrcOn()){
+      var d=hmrcDetail(q);
+      if(d)return d.status==='fulfilled';
+      var rec=((window.MTD_HMRC&&window.MTD_HMRC.submissions)||[]).some(function(s){
+        return s.kind==='quarterly'&&s.tax_year===hmrcYear(VIEW.ty||'')&&Number(s.quarter)===q.n&&s.hmrc_status>=200&&s.hmrc_status<300;
+      });
+      return rec;
+    }
+    return !!sent[q.key];
+  }
 
   function quarters(ty,calendar){
     var y=startYear(ty),q=calendar
@@ -67,13 +91,13 @@
     var sent=sentMap(),cal=useCalendar(),qs=[];
     [prev,ty].forEach(function(y){if(startYear(y)>=first)qs=qs.concat(quarters(y,cal));});
     if(!qs.length)qs=quarters(tyear(el.from),cal);
-    for(var i=0;i<qs.length;i++){if(!sent[qs[i].key]&&qs[i].to<today())return qs[i];}
-    for(i=0;i<qs.length;i++){if(!sent[qs[i].key])return qs[i];}
+    for(var i=0;i<qs.length;i++){if(!quarterSent(qs[i],sent)&&qs[i].to<today())return qs[i];}
+    for(i=0;i<qs.length;i++){if(!quarterSent(qs[i],sent))return qs[i];}
     return null;
   }
 
   function statusHTML(q,applies,sent){
-    if(sent)return '<span class="mtd-st mtd-ok">&#x2713; Sent</span>';
+    if(sent)return '<span class="mtd-st mtd-ok">&#x2713; '+(hmrcOn()?'Sent to HMRC':'Sent')+'</span>';
     var t=today();
     if(t<q.from)return '<span class="mtd-st">Not started</span>';
     if(t<=q.to)return '<span class="mtd-st">In progress</span>';
@@ -107,13 +131,15 @@
     var rowsHTML=qs.map(function(q){
       var f=figures(q.from,q.to);
       ['turnover','carVanTravel','other','expenses','profit'].forEach(function(k){cum[k]+=f[k];});
-      var isSent=!!sent[q.key];
+      var isSent=quarterSent(q,sent);
+      var action='';
+      if(hmrcOn()&&today()>q.to)action='<button type="button" class="mtd-submit" data-submit="'+q.n+'">'+(isSent?'Send again':'Submit')+'</button>';
+      else if(!hmrcOn()&&applies&&today()>q.to)action='<label class="mtd-sent"><input type="checkbox" data-sent="'+q.key+'"'+(isSent?' checked':'')+'> Sent</label>';
       return '<div class="mtd-q">'
         +'<div class="mtd-q-top"><span class="mtd-q-n">Q'+q.n+'</span><span class="mtd-q-p">'+shortDate(q.from)+' &ndash; '+shortDate(q.to)+'</span>'+statusHTML(q,applies,isSent)+'</div>'
         +'<div class="mtd-q-grid"><div><em>Income</em>'+money(f.turnover)+'</div><div><em>Expenses</em>'+money(f.expenses)+'</div><div><em>Profit</em>'+money(f.profit)+'</div></div>'
         +'<div class="mtd-q-ytd">Year to date (what the update sends): income '+money(cum.turnover)+' &middot; expenses '+money(cum.expenses)+' &middot; profit '+money(cum.profit)+'</div>'
-        +'<div class="mtd-q-bot"><span>Deadline '+longDate(q.due)+'</span>'
-        +(applies&&today()>q.to?'<label class="mtd-sent"><input type="checkbox" data-sent="'+q.key+'"'+(isSent?' checked':'')+'> Sent</label>':'')+'</div>'
+        +'<div class="mtd-q-bot"><span>Deadline '+longDate(q.due)+'</span>'+action+'</div>'
         +'</div>';
     }).join('');
 
@@ -128,20 +154,23 @@
     ov.innerHTML='<div class="mtd-hdr"><button class="mtd-back" aria-label="Back">&#x2039;</button><div><div class="mtd-title">Making Tax Digital</div><div class="mtd-sub">Quarterly updates for Income Tax</div></div></div>'
       +'<div class="mtd-body">'
       +'<div class="mtd-card">'+elig+'</div>'
+      +'<div class="mtd-card" id="mtdHmrc"><div class="mtd-h">HMRC connection</div><div class="mtd-note">Checking the HMRC connection&hellip;</div></div>'
       +'<div class="mtd-years">'+years.map(function(y){return '<button data-ty="'+y+'" class="'+(y===ty0?'on':'')+'">'+y+'</button>';}).join('')+'</div>'
       +'<div class="mtd-card"><div class="mtd-h">'+ty0+' quarters</div>'
       +'<div class="mtd-toggle"><button data-cal="0" class="'+(cal?'':'on')+'">Standard (6 Apr)</button><button data-cal="1" class="'+(cal?'on':'')+'">Calendar (1 Apr)</button></div>'
       +rowsHTML
-      +'<div class="mtd-note">Each update is cumulative: it sends the whole year so far, so a mistake in an earlier quarter is fixed in the next one. The final declaration for '+ty0+' is due by '+longDate(ymd(startYear(ty0)+2,1,31))+'.</div></div>'
+      +'<div class="mtd-note">Each update is cumulative: it sends the whole year so far, so a mistake in an earlier quarter is fixed in the next one. The tax return for '+ty0+' is due by '+longDate(ymd(startYear(ty0)+2,1,31))+'.</div></div>'
       +'<div class="mtd-card"><div class="mtd-h">'+ty0+' expenses in HMRC categories</div>'+cats+'</div>'
+      +'<div class="mtd-card" id="mtdYearEnd"><div class="mtd-h">End of year</div><div class="mtd-note">Connect to HMRC to work out the tax calculation and send the tax return for this year.</div></div>'
       +'<button class="v2-big-btn v2-primary mtd-export">&#x2B07;&#xFE0F; Download '+ty0+' figures (CSV)</button>'
-      +'<div class="mtd-note mtd-foot">PlateTrack keeps the records and works out the figures. Sending them to HMRC needs HMRC-recognised software: give this file to your accountant or use bridging software.</div>'
+      +'<div class="mtd-note mtd-foot">PlateTrack keeps the records and works out the figures. When HMRC is connected, Submit sends the year-to-date totals. Until then, use the Sent tick or give the CSV to your accountant.</div>'
       +'</div>';
     ov.addEventListener('click',function(e){
       if(e.target.closest('.mtd-back')){ov.remove();return;}
       var b=e.target.closest('[data-ty]');if(b){openMTD(b.getAttribute('data-ty'));return;}
       var c=e.target.closest('[data-cal]');if(c){try{localStorage.setItem('pt_mtd_calendar',c.getAttribute('data-cal'));}catch(er){}openMTD();render(CTAB);return;}
       if(e.target.closest('.mtd-export')){exportCSV(ty0);return;}
+      if(window.mtdHmrcClick&&window.mtdHmrcClick(e,ty0))return;
     });
     ov.addEventListener('change',function(e){
       var k=e.target.getAttribute('data-sent');if(!k)return;
@@ -150,8 +179,22 @@
       openMTD();render(CTAB);
     });
     document.body.appendChild(ov);
+    if(window.mtdHmrcAfterRender)window.mtdHmrcAfterRender(ty0);
   }
   window.openMTD=openMTD;
+  window.mtdQuarters=quarters;
+  window.mtdFigures=figures;
+  window.mtdUseCalendar=useCalendar;
+  window.mtdHmrcYear=hmrcYear;
+  window.mtdCumulative=function(ty,quarter){
+    var qs=quarters(ty,useCalendar()),cum={turnover:0,carVanTravel:0,other:0,expenses:0,profit:0};
+    for(var i=0;i<qs.length;i++){
+      var f=figures(qs[i].from,qs[i].to);
+      cum.turnover+=f.turnover;cum.carVanTravel+=f.carVanTravel;cum.other+=f.other;cum.expenses+=f.expenses;cum.profit+=f.profit;
+      if(qs[i].n===quarter)return {quarter:qs[i],from:qs[0].from,to:qs[i].to,figures:cum};
+    }
+    return null;
+  };
 
   function csvCell(v){v=String(v==null?'':v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}
   function n2(v){return (Math.round(v*100)/100).toFixed(2);}
@@ -190,7 +233,7 @@
       var d=daysUntil(nx.due);
       line='Q'+nx.n+' update (to '+shortDate(nx.to)+') '+(d<0?'overdue since '+shortDate(nx.due):'due '+shortDate(nx.due)+' &middot; '+d+' day'+(d===1?'':'s'));
     }
-    else if(el.applies)line='All updates marked as sent';
+    else if(el.applies)line=hmrcOn()?'All updates sent to HMRC':'All updates marked as sent';
     else line='Not required yet. See your quarterly figures and HMRC categories';
     var late=nx&&el.applies&&daysUntil(nx.due)<0;
     return '<button class="mtd-entry'+(compact?' mtd-entry-sm':'')+(late?' late':'')+'" onclick="openMTD()"><span class="mtd-entry-ic">&#x1F3DB;&#xFE0F;</span>'

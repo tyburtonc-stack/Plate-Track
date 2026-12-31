@@ -1,0 +1,25 @@
+name = "platetrack-hmrc"
+main = "index.js"
+compatibility_date = "2026-09-01"
+
+# Secrets (never commit these; set with `wrangler secret put NAME`):
+# HMRC_CLIENT_ID
+# HMRC_CLIENT_SECRET
+# SUPABASE_SERVICE_KEY
+# TOKEN_KEY          64 hex characters (32 bytes) used to encrypt HMRC tokens at rest
+
+[vars]
+# sandbox until HMRC grants production credentials. Production uses the live HMRC hosts.
+HMRC_ENV = "sandbox"
+SUPABASE_URL = "https://sedrloixvoqbhbywrrvr.supabase.co"
+SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNlZHJsb2l4dm9xYmhieXdycnZyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc2NDU5OTIsImV4cCI6MjA5MzIyMTk5Mn0._JgbXq9nwZfUM32qM_nwSMfTJ0P3tAjQHPBneyTHO8g"
+ALLOWED_ORIGINS = "https://tyburtonc-stack.github.io"
+# Must match a redirect URI registered on the HMRC Developer Hub application, exactly.
+HMRC_REDIRECT_URI = "https://platetrack-hmrc.tyburtonc.workers.dev/oauth/callback"
+# Where the browser is sent after HMRC sign-in.
+APP_RETURN_URL = "https://tyburtonc-stack.github.io/Plate-Track/v2/"
+VENDOR_PRODUCT_NAME = "PlateTrack"
+VENDOR_VERSION = "platetrack-hmrc=1.0.0"
+# Optional. Public IP of this worker as HMRC sees the hop. Leave empty to omit Gov-Vendor-Public-IP
+# (Cloudflare does not publish a single stable egress IP). See plans/hmrc-mtd.md.
+VENDOR_PUBLIC_IP = ""
