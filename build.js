@@ -43,7 +43,7 @@ function v2Html(html) {
   const v2Dir = path.join(__dirname, 'v2');
   const read = names => names.map(n => fs.readFileSync(path.join(v2Dir, n), 'utf8')).join('\n');
   const css = read(['jobfirst.css', 'mtd.css']);
-  const js = read(['jobfirst.js', 'mtd.js']);
+  const js = read(['jobfirst.js', 'mtd.js', 'mtd-hmrc.js']);
   const out = html
     .replace('<link rel="manifest" href="/Plate-Track/manifest.json">', '<link rel="manifest" href="/Plate-Track/v2/manifest.json">')
     .replace('<meta name="apple-mobile-web-app-title" content="PlateTrack">', '<meta name="apple-mobile-web-app-title" content="PlateTrack v2">')

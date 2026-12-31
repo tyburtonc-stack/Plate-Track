@@ -24,3 +24,6 @@ jobs:
       - name: Install the test browser
         run: npx playwright install --with-deps chromium
       - run: npm test
+      - name: HMRC worker tests
+        run: npm test
+        working-directory: workers/hmrc

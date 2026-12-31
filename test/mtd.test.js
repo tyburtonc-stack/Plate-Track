@@ -49,7 +49,7 @@ test('MTD: quarterly and year-to-date figures, HMRC categories, deadlines and se
   assert.match(q[1], /Year to date \(what the update sends\): income £3500\.00 · expenses £200\.00 · profit £3300\.00/);
   assert.match(q[1], /Due in 13 days/);
   assert.match(q[2], /In progress/);
-  const cats = await page.locator('#mtdPage .mtd-card').nth(2).textContent();
+  const cats = await page.locator('#mtdPage .mtd-card').filter({ hasText: 'expenses in HMRC categories' }).textContent();
   assert.match(cats, /Car, van and travel expenses.*£180\.00/);
   assert.match(cats, /Other business expenses.*£20\.00/);
   assert.match(cats, /£50\.00 of reimbursed expenses are left out/);

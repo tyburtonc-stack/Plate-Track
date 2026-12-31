@@ -33,13 +33,14 @@ profit) over £50,000, from April 2027 over £30,000 and from April 2028 over £
 - **Export** of those figures for an accountant or bridging software.
 
 ## 3. MTD-compatible software (submitting to HMRC)
-- Register on the **HMRC Developer Hub** and build against the sandbox: OAuth 2.0 with Government
-  Gateway, the Business Details, Obligations, Self-Employment Business (cumulative period
-  summaries), Individual Calculations and final declaration APIs.
-- **Fraud prevention headers** are mandatory (connection method WEB_APP_VIA_SERVER: the HMRC calls
-  go through a server, e.g. a new Cloudflare Worker that also keeps each user's HMRC tokens).
-- Apply for **production credentials** (HMRC reviews a demo and checklists) and get listed on
-  HMRC's recognised software list. Plan for this to take weeks.
+Sandbox wiring is in `workers/hmrc/` and the v2 MTD screen. What is left is in `plans/hmrc-mtd.md`.
+- Register on the **HMRC Developer Hub**, create a sandbox app, subscribe to the APIs, add the
+  worker redirect URI, put the secrets on the worker, run `supabase/hmrc.sql`, and create sandbox
+  test users.
+- **Fraud prevention headers** are sent as WEB_APP_VIA_SERVER. Cloudflare cannot supply the
+  browser's public port; that needs a decision with HMRC before production.
+- Apply for **production credentials** when HMRC reopen new applications (paused December 2026)
+  and get listed on HMRC's recognised software list.
 
 ## 4. Charging for the app
 - **Payments**: Stripe Checkout subscriptions for the web app (the paywall's £4.99/month plan),

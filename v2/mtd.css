@@ -47,3 +47,14 @@
 .mtd-cat em{display:block;font-style:normal;font-size:11px;color:var(--text4)}
 .mtd-cat-tot{font-weight:800}
 .mtd-export{margin-top:4px}
+.mtd-submit,.mtd-hmrc-btn{border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:var(--r-full);padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer}
+.mtd-hmrc-btn.sec{background:var(--bg3);border-color:var(--border);color:var(--text)}
+.mtd-hmrc-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.mtd-hmrc-in{width:100%;box-sizing:border-box;margin-top:8px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r);background:var(--bg);color:var(--text);font:inherit}
+.mtd-receipt{margin-top:8px;padding:8px 10px;border-radius:var(--r);background:var(--success-bg);color:var(--text);font-size:12px;line-height:1.45}
+.mtd-warn{margin-top:8px;padding:8px 10px;border-radius:var(--r);background:var(--orange-bg);color:var(--text);font-size:12px;line-height:1.45}
+.mtd-confirm{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;padding:16px}
+.mtd-confirm-box{background:var(--bg);border-radius:var(--r-lg);padding:16px;width:100%;max-width:520px;max-height:85vh;overflow:auto}
+.mtd-confirm-box h2{margin:0 0 8px;font-size:17px}
+.mtd-fig{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid var(--border);font-size:14px}
+.mtd-fig b{font-variant-numeric:tabular-nums}

@@ -16,8 +16,9 @@ PlateTrack is a Progressive Web App (PWA) that helps gig economy trade plate dri
 | `docs/` | **Built output only**, made by `npm run build`: GitHub Pages serves the app, v2 and the website from here. Don't edit by hand |
 | `workers/ai/` | Cloudflare Worker `platetrack-ai`: receipt, job and payslip scanning and the AI assistant (deployed by GitHub Actions) |
 | `workers/bank/` | Cloudflare Worker for Plaid bank feeds (sandbox only, not deployed) |
+| `workers/hmrc/` | Cloudflare Worker for HMRC Making Tax Digital (sandbox; not deployed). Setup steps: `plans/hmrc-mtd.md` |
 | `supabase/` | SQL to run in the Supabase SQL editor (Row Level Security, job details column) |
-| `plans/` | Planning: `BACKLOG.md` (priorities), `LAUNCH_PLAN.md` (launch review of the job-first app), `COMPETITOR-REVIEW.md` (feature plan) |
+| `plans/` | Planning: `BACKLOG.md` (priorities), `LAUNCH_PLAN.md` (launch review of the job-first app), `COMPETITOR-REVIEW.md` (feature plan), `hmrc-mtd.md` (HMRC sandbox setup) |
 | `test/` | Browser tests (`npm test`) |
 | `.github/workflows/` | Tests on every pull request; AI worker deploy on `main` |
 | `assets/`, `manifest.json`, `sw.js`, `apple-touch-icon.png` | Icons, home-screen manifest and offline service worker |
@@ -340,7 +341,7 @@ Always commit the rebuilt `docs/` alongside changes to `index.html`.
 - **Jobs list:** each job shows orange expense and green reimbursed pills; swipe a job left to delete it (its pay entries, legs and status go; its expenses stay). A banner lists this tax year's expenses of £10 or more with no receipt photo (Add photo, or No receipt to dismiss on that device).
 - **Job page:** Pay / Expenses / Net / Miles at the top, and **Copy job** (same company, pay, route and legs; today's date, no ref, no expenses). Pay and expenses are listed one entry per row (expenses as −£, total matching Net, reimbursed noted separately); tap a row to edit that entry, and saving, cancelling or deleting comes back to the job page. **Edit Job** and **Copy job** always use the job's own entry (the first logged for it), not pay added later such as waiting time or an inspection. A new ref typed into Edit Job moves the job's other pay, expenses and legs with it; a new ref on an extra pay entry moves only that entry.
 - v2 reads job screenshots but doesn't store them in the job record (they were never uploaded and filled up the phone's storage).
-- **Making Tax Digital** (`v2/mtd.js`, Insights card, and on Overview once MTD starts within a year): when MTD applies from logged income (2024/25 over £50k → 6 Apr 2026, 2025/26 over £30k → 6 Apr 2027, 2026/27 over £20k → 6 Apr 2028); each quarter's figures and the cumulative year-to-date totals an update sends (standard or calendar quarters); expenses in HMRC categories (car, van and travel / other; reimbursed left out); deadlines with a countdown and a Sent tick per quarter; CSV for an accountant. Nothing is sent to HMRC. `test/mtd.test.js` covers it.
+- **Making Tax Digital** (`v2/mtd.js`, `v2/mtd-hmrc.js`, Insights card, and on Overview once MTD starts within a year): when MTD applies from logged income (2024/25 over £50k → 6 Apr 2026, 2025/26 over £30k → 6 Apr 2027, 2026/27 over £20k → 6 Apr 2028); each quarter's figures and the cumulative year-to-date totals an update sends (standard or calendar quarters); expenses in HMRC categories (car, van and travel / other; reimbursed left out); deadlines with a countdown; CSV for an accountant. When HMRC is connected through `workers/hmrc`, Submit sends the year-to-date figures after a confirmation step and the Sent tick is replaced by HMRC's status. Until then the Sent tick stays. Setup for Tyler: `plans/hmrc-mtd.md`. `test/mtd.test.js` and `test/mtd-hmrc.test.js` cover it.
 - `test/v2.test.js` covers the v2 flow.
 
 ### Website
@@ -353,6 +354,9 @@ Always commit the rebuilt `docs/` alongside changes to `index.html`.
 
 ### Supabase security
 `supabase/rls.sql` turns on Row Level Security so each signed-in user can only read and change their own `users`, `income` and `expenses` rows and their own files in the `Receipts` bucket. Run it once in the Supabase SQL editor; it is safe to re-run.
+
+### HMRC worker
+`workers/hmrc/` is the Cloudflare Worker for Making Tax Digital. It handles HMRC sign-in, keeps each user's HMRC tokens encrypted in Supabase (`supabase/hmrc.sql`), and sends quarterly updates, calculations and the tax return. It is aimed at the HMRC sandbox and is not deployed by this repo yet. `cd workers/hmrc && npm test` runs its tests. What Tyler still needs to do is in `plans/hmrc-mtd.md`.
 
 ### AI worker
 `workers/ai/` is the Cloudflare Worker behind receipt/payslip scanning and the AI assistant. It only serves signed-in users calling from the app's own site, fixes the model (Claude Opus 5.5, effort `medium`, server-side refusal fallback) and output limit server-side, returns only the answer text (Opus 5.5 replies start with thinking blocks), and keeps the Anthropic key as a worker secret. The **Deploy AI worker** GitHub Action deploys it on every change to that folder on `main` (repo secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `ANTHROPIC_API_KEY`). `cd workers/ai && npm test` runs its tests.
